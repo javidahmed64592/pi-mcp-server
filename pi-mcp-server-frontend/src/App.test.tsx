@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,6 +72,7 @@ async function renderApp() {
 }
 
 beforeEach(() => {
+  sessionStorage.clear();
   replies = {};
   reply("GET /api/tools", {
     message: "",
@@ -324,6 +331,33 @@ describe("connection problems", () => {
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(fetchMock.mock.calls[0][1]?.redirect).toBe("manual");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps unsaved changes when the session expires while saving", async () => {
+    const user = await renderApp();
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    await user.click(screen.getByRole("button", { name: "Edit get_history" }));
+    let dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getAllByLabelText(/^Name/)[0], "_new");
+    fetchMock.mockResolvedValueOnce({ type: "opaqueredirect" } as Response);
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+    // The page loads again after logging in
+    cleanup();
+    await renderApp();
+    dialog = within(screen.getByRole("dialog", { name: "Edit get_history" }));
+    expect(dialog.getByText(/You had to log in again/)).toBeVisible();
+    expect(dialog.getAllByLabelText(/^Name/)[0]).toHaveValue("get_history_new");
+    reply("PUT /api/tools/get_history", { message: "Updated", tool: HISTORY });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Updated")).toBeVisible();
+
+    // Nothing is left to restore once it's saved
+    cleanup();
+    await renderApp();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows when the server can't be reached", async () => {

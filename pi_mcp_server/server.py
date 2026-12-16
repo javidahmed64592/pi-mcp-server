@@ -23,11 +23,13 @@ from pi_mcp_server.constants import (
     PACKAGE_NAME,
     TOOLS_ALLOWED_BASE_URLS_ENV,
     TOOLS_DIRECTORY_ENV,
+    TOOLS_UPSTREAM_HEADERS_ENV,
 )
 from pi_mcp_server.mcp_token_auth import McpTokenAuth
 from pi_mcp_server.models import PiMcpServerConfig
 from pi_mcp_server.routers import ToolsRouter
 from pi_mcp_server.tool_registry import ToolRegistry
+from pi_mcp_server.upstream_headers import UpstreamHeaders
 from pi_mcp_server.url_allowlist import UrlAllowlist
 
 logger = logging.getLogger(__name__)
@@ -97,10 +99,17 @@ class PiMcpServer(TemplateServer):
             logger.exception("Invalid %s", TOOLS_ALLOWED_BASE_URLS_ENV)
             sys.exit(1)
 
+        try:
+            headers = UpstreamHeaders(os.getenv(TOOLS_UPSTREAM_HEADERS_ENV, "").strip())
+        except ValueError as e:
+            logger.error("Invalid %s: %s", TOOLS_UPSTREAM_HEADERS_ENV, e)  # noqa: TRY400
+            sys.exit(1)
+
         return ToolRegistry(
             mcp=self.mcp,
             directory=Path(os.getenv(TOOLS_DIRECTORY_ENV) or DEFAULT_TOOLS_DIR),
             allowlist=allowlist,
+            headers=headers,
             timeout_seconds=self.config.tools.timeout_seconds,
         )
 
