@@ -10,6 +10,8 @@ on:
 jobs:
   build-docker:
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.dev.yml
 
     steps:
       - uses: actions/checkout@v6

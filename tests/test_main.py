@@ -1,27 +1,13 @@
-"""Unit tests for the python_template_server.main module."""
+"""Unit tests for the pi_mcp_server.main module."""
 
-from collections.abc import Generator
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import pytest
-
-from python_template_server.main import run
-from python_template_server.models import TemplateServerConfig
+from pi_mcp_server.main import run
 
 
-@pytest.fixture
-def mock_template_server_class(mock_template_server_config: TemplateServerConfig) -> Generator[MagicMock]:
-    """Mock TemplateServer class."""
-    with patch("python_template_server.main.ExampleServer") as mock_server:
-        mock_server.load_config.return_value = mock_template_server_config
-        yield mock_server
-
-
-class TestRun:
-    """Unit tests for the run function."""
-
-    def test_run(self, mock_template_server_class: MagicMock) -> None:
-        """Test successful server run."""
+def test_run() -> None:
+    """Test that the server is created and run."""
+    with patch("pi_mcp_server.main.PiMcpServer") as mock_server:
         run()
 
-        mock_template_server_class.return_value.run.assert_called_once()
+    mock_server.return_value.run.assert_called_once()

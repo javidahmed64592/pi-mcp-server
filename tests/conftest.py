@@ -1,184 +1,90 @@
 """Pytest fixtures for the application's unit tests."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from functools import partial
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
+import httpx2
 import pytest
-from slowapi import Limiter
+from fastapi.testclient import TestClient
+from mcp.server import MCPServer
+from python_template_server.models import RateLimitConfigModel
 
-from python_template_server.models import (
-    CORSConfigModel,
-    DatabaseConfig,
-    JSONResponseConfigModel,
-    RateLimitConfigModel,
-    SecurityConfigModel,
-    TemplateServerConfig,
-)
-from python_template_server.routers.template_server_router import TemplateServerRouter
-from python_template_server.template_server import TEMPLATE_SERVER_ROUTER
+from pi_mcp_server.models import PiMcpServerConfig, ToolParam, ToolParamType, ToolSpec
+from pi_mcp_server.server import PiMcpServer
+from pi_mcp_server.tool_registry import ToolRegistry
+from pi_mcp_server.url_allowlist import UrlAllowlist
 
+BASE_URL = "http://upstream:9000/api/"
 
-# General fixtures
-@pytest.fixture
-def mock_exists() -> Generator[MagicMock]:
-    """Mock the Path.exists() method."""
-    with patch("pathlib.Path.exists") as mock_exists:
-        yield mock_exists
+type Upstream = Callable[[Callable[[httpx2.Request], httpx2.Response]], list[httpx2.Request]]
 
 
 @pytest.fixture
-def mock_read_text() -> Generator[MagicMock]:
-    """Mock the Path.read_text() method."""
-    with patch("pathlib.Path.read_text") as mock_read:
-        yield mock_read
+def tools_directory(tmp_path: Path) -> Path:
+    """Provide a temporary tools directory."""
+    return tmp_path / "tools"
 
 
 @pytest.fixture
-def mock_tmp_config_path(tmp_path: Path) -> Path:
-    """Provide a temporary config file path."""
-    return tmp_path / "config.json"
-
-
-@pytest.fixture
-def mock_tmp_static_path(tmp_path: Path) -> Path:
-    """Provide a temporary static file path."""
-    return tmp_path / "static"
-
-
-@pytest.fixture
-def mock_tmp_db_path(tmp_path: Path) -> Path:
-    """Provide a temporary database directory path."""
-    return tmp_path / "data"
-
-
-# Template Server Configuration Models
-@pytest.fixture
-def mock_security_config_dict() -> dict:
-    """Provide a mock security configuration dictionary."""
-    return {
-        "hsts_max_age": 31536000,
-        "content_security_policy": "default-src 'self'",
-    }
-
-
-@pytest.fixture
-def mock_cors_config_dict() -> dict:
-    """Provide a mock CORS configuration dictionary."""
-    return {
-        "enabled": True,
-        "allow_origins": ["https://example.com"],
-        "allow_credentials": True,
-        "allow_methods": ["GET"],
-        "allow_headers": ["Content-Type", "X-API-Key"],
-        "expose_headers": ["X-Custom-Header"],
-        "max_age": 600,
-    }
-
-
-@pytest.fixture
-def mock_rate_limit_config_dict() -> dict:
-    """Provide a mock rate limit configuration dictionary."""
-    return {
-        "enabled": False,
-        "rate_limit": "200/minute",
-        "storage_uri": "memory://",
-    }
-
-
-@pytest.fixture
-def mock_json_response_config_dict() -> dict:
-    """Provide a mock JSON response configuration dictionary."""
-    return {
-        "ensure_ascii": False,
-        "allow_nan": False,
-        "indent": None,
-        "media_type": "application/json; charset=utf-8",
-    }
-
-
-@pytest.fixture
-def mock_nginx_config_dict() -> dict:
-    """Provide a mock Nginx configuration dictionary."""
-    return {"enabled": False, "app_name": "template-server", "domain": ".lab.home.arpa"}
-
-
-@pytest.fixture
-def mock_db_config_dict(mock_tmp_db_path: Path) -> dict:
-    """Provide a mock database configuration dictionary."""
-    return {
-        "db_directory": mock_tmp_db_path,
-    }
-
-
-@pytest.fixture
-def mock_security_config(mock_security_config_dict: dict) -> SecurityConfigModel:
-    """Provide a mock SecurityConfigModel instance."""
-    return SecurityConfigModel.model_validate(mock_security_config_dict)
-
-
-@pytest.fixture
-def mock_cors_config(mock_cors_config_dict: dict) -> CORSConfigModel:
-    """Provide a mock CORSConfigModel instance."""
-    return CORSConfigModel.model_validate(mock_cors_config_dict)
-
-
-@pytest.fixture
-def mock_rate_limit_config(mock_rate_limit_config_dict: dict) -> RateLimitConfigModel:
-    """Provide a mock RateLimitConfigModel instance."""
-    return RateLimitConfigModel.model_validate(mock_rate_limit_config_dict)
-
-
-@pytest.fixture
-def mock_json_response_config(mock_json_response_config_dict: dict) -> JSONResponseConfigModel:
-    """Provide a mock JSONResponseConfigModel instance."""
-    return JSONResponseConfigModel.model_validate(mock_json_response_config_dict)
-
-
-@pytest.fixture
-def mock_db_config(mock_db_config_dict: dict) -> DatabaseConfig:
-    """Provide a mock DatabaseConfig instance."""
-    return DatabaseConfig.model_validate(mock_db_config_dict)
-
-
-@pytest.fixture
-def mock_template_server_config(
-    mock_security_config: SecurityConfigModel,
-    mock_cors_config: CORSConfigModel,
-    mock_rate_limit_config: RateLimitConfigModel,
-    mock_json_response_config: JSONResponseConfigModel,
-) -> TemplateServerConfig:
-    """Provide a mock TemplateServerConfig instance."""
-    return TemplateServerConfig(
-        security=mock_security_config,
-        cors=mock_cors_config,
-        rate_limit=mock_rate_limit_config,
-        json_response=mock_json_response_config,
+def tool_spec() -> ToolSpec:
+    """Provide a tool with a required and an optional parameter."""
+    return ToolSpec(
+        name="get_history",
+        description="Get recent readings.",
+        url="http://upstream:9000/api/history",
+        params=[
+            ToolParam(name="hours", type=ToolParamType.INTEGER, description="How far back to look"),
+            ToolParam(name="sensor", type=ToolParamType.STRING, description="Sensor name", required=False),
+        ],
+        read_only=True,
     )
 
 
-# Server fixtures
-@pytest.fixture(autouse=True)
-def mock_limiter() -> Limiter:
-    """Provide a mock Limiter instance for testing."""
-    mock_limiter = MagicMock(spec=Limiter)
-    mock_limiter.limit.return_value = MagicMock(return_value=MagicMock())
-    return mock_limiter
+@pytest.fixture
+def mcp() -> MCPServer:
+    """Provide an MCP server."""
+    return MCPServer("test")
 
 
 @pytest.fixture
-def mock_template_server_router(
-    mock_limiter: Limiter, mock_template_server_config: TemplateServerConfig
-) -> TemplateServerRouter:
-    """Provide a TemplateServerRouter instance for testing."""
-    TEMPLATE_SERVER_ROUTER.configure(
-        limiter=mock_limiter,
-        rate_limit="10/minute",
-    )
-    TEMPLATE_SERVER_ROUTER.setup_routes()
-    TEMPLATE_SERVER_ROUTER.configure_router(
-        config=mock_template_server_config,
-        version="1.0.0",
-        proxy_url="",
-    )
-    return TEMPLATE_SERVER_ROUTER
+def registry(mcp: MCPServer, tools_directory: Path) -> ToolRegistry:
+    """Provide an empty, loaded registry."""
+    registry = ToolRegistry(mcp=mcp, directory=tools_directory, allowlist=UrlAllowlist([BASE_URL]), timeout_seconds=1)
+    registry.load()
+    return registry
+
+
+@pytest.fixture
+def mock_upstream(monkeypatch: pytest.MonkeyPatch) -> Upstream:
+    """Provide a function that replaces tools' endpoints with a handler and returns the requests it receives."""
+
+    def install(handler: Callable[[httpx2.Request], httpx2.Response]) -> list[httpx2.Request]:
+        requests: list[httpx2.Request] = []
+
+        def record(request: httpx2.Request) -> httpx2.Response:
+            requests.append(request)
+            return handler(request)
+
+        monkeypatch.setattr(
+            "pi_mcp_server.tool_registry.httpx2.AsyncClient",
+            partial(httpx2.AsyncClient, transport=httpx2.MockTransport(record)),
+        )
+        return requests
+
+    return install
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch, tools_directory: Path) -> PiMcpServer:
+    """Provide a server with an empty tools directory."""
+    monkeypatch.setenv("TOOLS_DIRECTORY", str(tools_directory))
+    monkeypatch.setenv("TOOLS_ALLOWED_BASE_URLS", BASE_URL)
+    return PiMcpServer(config=PiMcpServerConfig(rate_limit=RateLimitConfigModel(enabled=False)))
+
+
+@pytest.fixture
+def client(server: PiMcpServer) -> Generator[TestClient]:
+    """Provide a client for a running server."""
+    with TestClient(server.app, base_url="http://localhost:8000", follow_redirects=False) as client:
+        yield client

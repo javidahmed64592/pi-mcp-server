@@ -1,0 +1,13 @@
+# Local development and CI only, do not use this on a deployed host.
+# Publishes the port on this machine's loopback address and replaces the shared `authnet` network with a private one:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+services:
+  pi-mcp-server:
+    environment:
+      - MCP_TOKEN=${MCP_TOKEN:-local-development-only}
+    ports:
+      - "127.0.0.1:${PORT:-8000}:${PORT:-8000}"
+
+networks:
+  authnet:
+    external: false

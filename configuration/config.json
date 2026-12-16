@@ -5,10 +5,17 @@
   },
   "cors": {
     "enabled": false,
-    "allow_origins": ["*"],
+    "allow_origins": [
+      "*"
+    ],
     "allow_credentials": true,
-    "allow_methods": ["GET"],
-    "allow_headers": ["Content-Type", "X-API-Key"],
+    "allow_methods": [
+      "GET"
+    ],
+    "allow_headers": [
+      "Content-Type",
+      "X-API-Key"
+    ],
     "expose_headers": [],
     "max_age": 600
   },
@@ -22,5 +29,8 @@
     "allow_nan": false,
     "indent": null,
     "media_type": "application/json; charset=utf-8"
+  },
+  "tools": {
+    "timeout_seconds": 10.0
   }
 }
