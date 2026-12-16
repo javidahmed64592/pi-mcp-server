@@ -18,15 +18,29 @@ import ToolEditor from "@/components/ToolEditor";
 import ToolTester from "@/components/ToolTester";
 import { listTools, reloadTools, replaceTool } from "@/lib/api";
 import type { ToolList, ToolSpec } from "@/lib/types";
+import { readUnsavedTool } from "@/lib/unsavedTool";
 
 type OpenDialog =
-  { kind: "create" } | { kind: "edit" | "test" | "delete"; tool: ToolSpec };
+  | { kind: "edit"; tool?: ToolSpec; unsavedDraft?: ToolSpec }
+  | { kind: "test" | "delete"; tool: ToolSpec };
+
+/** Carry on with an edit that was interrupted by having to log in again. */
+function restoreEditor(): OpenDialog | null {
+  const unsaved = readUnsavedTool();
+  return (
+    unsaved && {
+      kind: "edit",
+      tool: unsaved.original,
+      unsavedDraft: unsaved.draft,
+    }
+  );
+}
 
 export default function App() {
   const [list, setList] = useState<ToolList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const [dialog, setDialog] = useState<OpenDialog | null>(restoreEditor);
   const [reloading, setReloading] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
 
@@ -108,7 +122,7 @@ export default function App() {
             </Button>
             <Button
               variant="contained"
-              onClick={() => setDialog({ kind: "create" })}
+              onClick={() => setDialog({ kind: "edit" })}
             >
               New tool
             </Button>
@@ -170,12 +184,10 @@ export default function App() {
         )}
       </Stack>
 
-      {dialog?.kind === "create" && (
-        <ToolEditor onSaved={handleChanged} onClose={closeDialog} />
-      )}
       {dialog?.kind === "edit" && (
         <ToolEditor
           tool={dialog.tool}
+          unsavedDraft={dialog.unsavedDraft}
           onSaved={handleChanged}
           onClose={closeDialog}
         />

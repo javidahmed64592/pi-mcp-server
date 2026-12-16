@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Dialog,
   DialogActions,
@@ -24,6 +25,7 @@ import {
   type ToolParam,
   type ToolSpec,
 } from "@/lib/types";
+import { clearUnsavedTool, storeUnsavedTool } from "@/lib/unsavedTool";
 
 const NEW_TOOL: ToolSpec = {
   name: "",
@@ -45,12 +47,19 @@ const NEW_PARAM: ToolParam = {
 interface Props {
   /** The tool to edit, or undefined to create one. */
   tool?: ToolSpec;
+  /** Changes to carry on with after logging in again. */
+  unsavedDraft?: ToolSpec;
   onSaved: (message: string) => void;
   onClose: () => void;
 }
 
-export default function ToolEditor({ tool, onSaved, onClose }: Props) {
-  const [draft, setDraft] = useState(tool ?? NEW_TOOL);
+export default function ToolEditor({
+  tool,
+  unsavedDraft,
+  onSaved,
+  onClose,
+}: Props) {
+  const [draft, setDraft] = useState(unsavedDraft ?? tool ?? NEW_TOOL);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
@@ -89,6 +98,8 @@ export default function ToolEditor({ tool, onSaved, onClose }: Props) {
 
     setSaving(true);
     setError(null);
+    // If the session has expired, the page reloads during the request and the editor opens again with this
+    storeUnsavedTool({ original: tool, draft });
     try {
       const { message } = await (tool
         ? replaceTool(tool.name, spec)
@@ -97,7 +108,14 @@ export default function ToolEditor({ tool, onSaved, onClose }: Props) {
     } catch (e) {
       setError(e as ApiError);
       setSaving(false);
+    } finally {
+      clearUnsavedTool();
     }
+  }
+
+  function handleClose() {
+    clearUnsavedTool();
+    onClose();
   }
 
   return (
@@ -106,7 +124,7 @@ export default function ToolEditor({ tool, onSaved, onClose }: Props) {
       fullWidth
       maxWidth="md"
       // A stray click outside shouldn't throw away what's been typed
-      onClose={(_, reason) => reason !== "backdropClick" && onClose()}
+      onClose={(_, reason) => reason !== "backdropClick" && handleClose()}
       aria-labelledby="editor-title"
       slotProps={{ paper: { component: "form", onSubmit: handleSubmit } }}
     >
@@ -115,6 +133,12 @@ export default function ToolEditor({ tool, onSaved, onClose }: Props) {
       </DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
+          {unsavedDraft && (
+            <Alert severity="info">
+              You had to log in again before this was saved. Your changes are
+              still here, so save them now.
+            </Alert>
+          )}
           <TextField
             label="Name"
             value={draft.name}
@@ -285,7 +309,7 @@ export default function ToolEditor({ tool, onSaved, onClose }: Props) {
         </Stack>
       )}
       <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={handleClose}>Cancel</Button>
         <Button type="submit" variant="contained" loading={saving}>
           {tool ? "Save" : "Create"}
         </Button>

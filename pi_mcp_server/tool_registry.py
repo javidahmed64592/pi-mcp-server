@@ -15,6 +15,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from pi_mcp_server.constants import MAX_ERROR_BODY_LENGTH, TOOL_FILE_SUFFIX
 from pi_mcp_server.models import ToolFileError, ToolMethod, ToolSpec
+from pi_mcp_server.upstream_headers import UpstreamHeaders
 from pi_mcp_server.url_allowlist import UrlAllowlist
 
 logger = logging.getLogger(__name__)
@@ -43,17 +44,26 @@ class ToolsDirectoryError(Exception):
 class ToolRegistry:
     """Stores one JSON file per tool and keeps the MCP server's tools in step with them."""
 
-    def __init__(self, mcp: MCPServer, directory: Path, allowlist: UrlAllowlist, timeout_seconds: float) -> None:
+    def __init__(
+        self,
+        mcp: MCPServer,
+        directory: Path,
+        allowlist: UrlAllowlist,
+        headers: UpstreamHeaders,
+        timeout_seconds: float,
+    ) -> None:
         """Initialize the ToolRegistry.
 
         :param MCPServer mcp: The MCP server to register tools with
         :param Path directory: Directory containing the tool files
         :param UrlAllowlist allowlist: URLs that tools can call
+        :param UpstreamHeaders headers: Headers to send to tools' endpoints
         :param float timeout_seconds: How long to wait for a tool's endpoint
         """
         self._mcp = mcp
         self._directory = directory
         self._allowlist = allowlist
+        self._headers = headers
         self._timeout_seconds = timeout_seconds
         self._tools: dict[str, ToolSpec] = {}
         self.errors: list[ToolFileError] = []
@@ -162,7 +172,7 @@ class ToolRegistry:
                     spec.method.value,
                     spec.url,
                     # Servers built on python-template-server redirect requests that don't appear to come from a proxy
-                    headers={"X-Forwarded-Proto": "https"},
+                    headers={"x-forwarded-proto": "https"} | self._headers.for_url(spec.url),
                     params=values if is_get else None,
                     json=None if is_get else values,
                 )

@@ -45,6 +45,17 @@ class TestStartup:
         with pytest.raises(SystemExit):
             PiMcpServer(config=PiMcpServerConfig())
 
+    def test_invalid_headers(
+        self, monkeypatch: pytest.MonkeyPatch, tools_directory: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Test that the server doesn't start with invalid headers, and doesn't log them."""
+        monkeypatch.setenv("TOOLS_DIRECTORY", str(tools_directory))
+        monkeypatch.setenv("TOOLS_UPSTREAM_HEADERS", '{"http://upstream:9000/": "secret-key"}')
+        with pytest.raises(SystemExit):
+            PiMcpServer(config=PiMcpServerConfig())
+        assert "Invalid TOOLS_UPSTREAM_HEADERS" in caplog.text
+        assert "secret-key" not in caplog.text
+
     def test_validate_config(self, server: PiMcpServer) -> None:
         """Test that the tools section is optional."""
         assert server.validate_config({}) == PiMcpServerConfig()

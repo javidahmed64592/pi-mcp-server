@@ -182,6 +182,7 @@ class TestCall:
         assert str(requests[0].url) == "http://upstream:9000/api/history?hours=2"
         assert requests[0].content == b""
         assert requests[0].headers["X-Forwarded-Proto"] == "https"
+        assert requests[0].headers["X-API-Key"] == "secret-key"
 
     def test_post(self, registry: ToolRegistry, mock_upstream: Upstream, tool_spec: ToolSpec) -> None:
         """Test that POST sends arguments as a JSON body."""

@@ -13,6 +13,7 @@ from python_template_server.models import RateLimitConfigModel
 from pi_mcp_server.models import PiMcpServerConfig, ToolParam, ToolParamType, ToolSpec
 from pi_mcp_server.server import PiMcpServer
 from pi_mcp_server.tool_registry import ToolRegistry
+from pi_mcp_server.upstream_headers import UpstreamHeaders
 from pi_mcp_server.url_allowlist import UrlAllowlist
 
 BASE_URL = "http://upstream:9000/api/"
@@ -50,7 +51,13 @@ def mcp() -> MCPServer:
 @pytest.fixture
 def registry(mcp: MCPServer, tools_directory: Path) -> ToolRegistry:
     """Provide an empty, loaded registry."""
-    registry = ToolRegistry(mcp=mcp, directory=tools_directory, allowlist=UrlAllowlist([BASE_URL]), timeout_seconds=1)
+    registry = ToolRegistry(
+        mcp=mcp,
+        directory=tools_directory,
+        allowlist=UrlAllowlist([BASE_URL]),
+        headers=UpstreamHeaders(f'{{"{BASE_URL}": {{"X-API-Key": "secret-key"}}}}'),
+        timeout_seconds=1,
+    )
     registry.load()
     return registry
 

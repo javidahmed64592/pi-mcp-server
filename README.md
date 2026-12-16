@@ -22,6 +22,7 @@ Describe an endpoint on your network as a tool in the dashboard, and MCP clients
   - [Managing the Container](#managing-the-container)
 - [Tools](#tools)
   - [Creating a Tool](#creating-a-tool)
+  - [API Keys](#api-keys)
   - [Keeping Tools in a Private Repository](#keeping-tools-in-a-private-repository)
   - [API](#api)
 - [Connecting Claude Code](#connecting-claude-code)
@@ -50,6 +51,7 @@ Rename `.env.example` to `.env` and edit it to configure the server.
 | `MCP_TOKEN` | Token that MCP clients send. Required. Generate one with `openssl rand -hex 32`. |
 | `TOOLS_DIRECTORY` | Directory containing the tool files (default: `./tools`) |
 | `TOOLS_ALLOWED_BASE_URLS` | Comma-separated URLs that tools can call, such as `http://my-app:8000/api/`. Tools can't call anything else. |
+| `TOOLS_UPSTREAM_HEADERS` | Optional headers to send to tools' endpoints. See [API Keys](#api-keys). |
 
 How long to wait for a tool's endpoint is set by `tools.timeout_seconds` in `configuration/config.json`. This file is part of the image, so rebuild it after a change.
 
@@ -166,6 +168,17 @@ Each tool is a JSON file in the tools directory, named after the tool, so you ca
 
 Redirects aren't followed, because they could lead outside the allowed URLs.
 
+### API Keys
+
+If an endpoint needs an API key or another header, set it in `.env` for the base URL it belongs to:
+
+```sh
+TOOLS_UPSTREAM_HEADERS='{"http://my-app:8000/api/": {"X-API-Key": "my-key"}}'
+```
+
+Every tool under that base URL sends the header. If more than one base URL matches, the longest one wins.
+The values never appear in tool files, the dashboard or MCP clients. Recreate the container after a change.
+
 ### Keeping Tools in a Private Repository
 
 This repository contains no tools. To keep yours under version control, clone your own repository and point `TOOLS_DIRECTORY` at it. Only `.json` files at the top level are read, so it can have a README too.
@@ -175,7 +188,7 @@ This repository contains no tools. To keep yours under version control, clone yo
 - After pulling changes, use **Reload files** in the dashboard.
 - If you delete the directory and clone it again, restart the container. Docker stays attached to the old directory until then.
 
-Don't put passwords or API keys in tool files.
+Don't put passwords or API keys in tool files. Use [`TOOLS_UPSTREAM_HEADERS`](#api-keys) instead.
 
 ### API
 
