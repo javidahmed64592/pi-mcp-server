@@ -1,7 +1,8 @@
 """Integration tests for the tool endpoints."""
 
 from pathlib import Path
-from unittest.mock import patch
+from stat import S_IFDIR
+from unittest.mock import MagicMock, patch
 
 import httpx2
 from fastapi.testclient import TestClient
@@ -65,6 +66,15 @@ class TestToolEndpoints:
         response = client.post("/api/tools/reload").json()
         assert [tool["name"] for tool in response["tools"]] == ["get_history"]
         assert [error["file"] for error in response["errors"]] == ["broken.json"]
+
+    def test_reload_replaced_directory(self, client: TestClient, tool_spec: ToolSpec) -> None:
+        """Test that a deleted directory is reported and the loaded tools are kept."""
+        create(client, tool_spec)
+        with patch("pathlib.Path.stat", return_value=MagicMock(st_nlink=0, st_mode=S_IFDIR)):
+            response = client.post("/api/tools/reload")
+        assert response.status_code == ResponseCode.SERVICE_UNAVAILABLE
+        assert "Restart the container" in response.json()["detail"]
+        assert [tool["name"] for tool in client.get("/api/tools").json()["tools"]] == ["get_history"]
 
     def test_run(self, client: TestClient, mock_upstream: Upstream, tool_spec: ToolSpec) -> None:
         """Test running a tool that returns JSON, text and an error, even while it's disabled."""
