@@ -1,6 +1,4 @@
-# Pi MCP Server - AI Agent Instructions
-
-## Project Overview
+# Pi MCP Server
 
 A self-hosted MCP server whose tools are definitions of HTTP calls, stored as JSON files and managed over an API.
 It extends `TemplateServer` from [python-template-server](https://github.com/javidahmed64592/python-template-server), which provides configuration, middleware, rate limiting and static files.
@@ -13,6 +11,7 @@ This is a public, general-purpose tool builder. Never commit anyone's own tools,
 - `mcp_token_auth.py` - Bearer token check, wrapped around the MCP endpoint
 - `tool_registry.py` - Tool files, the HTTP calls, and registering tools with the MCP server
 - `url_allowlist.py` - Decides which URLs tools can call
+- `upstream_headers.py` - Headers such as API keys, matched to tools by URL
 - `routers/tools_router.py` - `/api/tools` endpoints
 - `models.py` - Configuration, tool definitions and responses
 - `pi-mcp-server-frontend/` - Dashboard (Vite, React, TypeScript and MUI), built into `static/` and served at `/`. `src/lib/types.ts` mirrors `models.py`
@@ -24,7 +23,8 @@ This is a public, general-purpose tool builder. Never commit anyone's own tools,
 - **Outgoing requests:** send `X-Forwarded-Proto: https`, or servers built on python-template-server answer with a redirect. Never follow redirects, because they can lead outside the allowed URLs.
 - **Allowlist:** parse URLs with `httpx2.URL`, the parser that makes the request.
 - **`/api/tools` has no login of its own.** It relies on nginx, so never publish the port beyond `127.0.0.1`.
-- **Expired sessions:** nginx answers the dashboard's API calls with a redirect to the login page. `src/lib/api.ts` fetches with `redirect: "manual"` and reloads the page when that happens.
+- **Expired sessions:** nginx answers the dashboard's API calls with a redirect to the login page. `src/lib/api.ts` fetches with `redirect: "manual"` and reloads the page when that happens. `src/lib/unsavedTool.ts` keeps an edit that was being saved, so that it can be restored after logging in.
+- **`TOOLS_UPSTREAM_HEADERS` holds secrets.** Never log its value, including through a validation error, or return it from the API.
 - **Content Security Policy:** the dashboard can't load fonts, scripts or images from other hosts.
 
 ## Commands
