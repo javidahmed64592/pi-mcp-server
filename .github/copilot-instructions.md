@@ -15,6 +15,7 @@ This is a public, general-purpose tool builder. Never commit anyone's own tools,
 - `url_allowlist.py` - Decides which URLs tools can call
 - `routers/tools_router.py` - `/api/tools` endpoints
 - `models.py` - Configuration, tool definitions and responses
+- `pi-mcp-server-frontend/` - Dashboard (Vite, React, TypeScript and MUI), built into `static/` and served at `/`. `src/lib/types.ts` mirrors `models.py`
 
 ## Rules That Are Easy to Break
 
@@ -23,6 +24,8 @@ This is a public, general-purpose tool builder. Never commit anyone's own tools,
 - **Outgoing requests:** send `X-Forwarded-Proto: https`, or servers built on python-template-server answer with a redirect. Never follow redirects, because they can lead outside the allowed URLs.
 - **Allowlist:** parse URLs with `httpx2.URL`, the parser that makes the request.
 - **`/api/tools` has no login of its own.** It relies on nginx, so never publish the port beyond `127.0.0.1`.
+- **Expired sessions:** nginx answers the dashboard's API calls with a redirect to the login page. `src/lib/api.ts` fetches with `redirect: "manual"` and reloads the page when that happens.
+- **Content Security Policy:** the dashboard can't load fonts, scripts or images from other hosts.
 
 ## Commands
 
@@ -33,6 +36,12 @@ uv run -m pytest                 # Run tests with coverage
 uv run -m ty check .             # Type checking
 uv run -m ruff check .           # Linting
 uv run -m ruff format .          # Formatting
+
+# Dashboard, from pi-mcp-server-frontend/
+npm ci                           # Install dependencies
+npm run dev                      # Start with hot reload, using the API on port 8000 (leave NGINX_PROXY_URL empty)
+npm run quality                  # Type checking, linting and formatting
+npm run test:coverage            # Run tests with coverage
 
 # Docker
 export COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml  # Publish on 127.0.0.1, no authnet needed
@@ -46,4 +55,4 @@ docker compose down              # Stop and remove container
 - Docstrings on everything, with `:param type name:` fields where they help
 - Errors are raised from a message variable (`msg = ...`), as Ruff requires
 - Tests replace endpoints with the `mock_upstream` fixture and use temporary tool directories
-- The version in `pyproject.toml` must match `uv.lock`
+- The version in `pyproject.toml` must match `uv.lock` and the dashboard's `package.json`

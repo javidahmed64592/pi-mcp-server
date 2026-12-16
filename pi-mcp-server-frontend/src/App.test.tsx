@@ -1,0 +1,340 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import App from "@/App";
+import type { ToolSpec } from "@/lib/types";
+
+const HISTORY: ToolSpec = {
+  name: "get_history",
+  description: "Get recent readings.",
+  method: "GET",
+  url: "http://upstream:9000/api/history",
+  params: [
+    {
+      name: "hours",
+      type: "integer",
+      description: "How far back to look",
+      required: true,
+    },
+    {
+      name: "detailed",
+      type: "boolean",
+      description: "Include every reading",
+      required: false,
+    },
+  ],
+  read_only: true,
+  enabled: true,
+};
+
+const RESTART: ToolSpec = {
+  ...HISTORY,
+  name: "restart",
+  description: "Restart the service.",
+  method: "POST",
+  params: [],
+  read_only: false,
+};
+
+type Reply = { status?: number; body: unknown };
+
+const fetchMock = vi.fn<typeof fetch>();
+let replies: Record<string, Reply>;
+
+/** Set the reply to a request, such as `POST /api/tools`. */
+function reply(request: string, body: unknown, status = 200) {
+  replies[request] = { status, body };
+}
+
+/** Get the bodies sent with a request. */
+function sent(request: string): unknown[] {
+  return fetchMock.mock.calls
+    .filter(([url, init]) => `${init?.method} ${url}` === request)
+    .map(([, init]) =>
+      init?.body ? JSON.parse(init.body as string) : undefined
+    );
+}
+
+async function renderApp() {
+  const user = userEvent.setup();
+  render(<App />);
+  await waitFor(() =>
+    expect(screen.queryByLabelText("Loading tools")).not.toBeInTheDocument()
+  );
+  return user;
+}
+
+beforeEach(() => {
+  replies = {};
+  reply("GET /api/tools", {
+    message: "",
+    tools: [HISTORY, RESTART],
+    errors: [],
+  });
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url, init) => {
+    const { status, body } = replies[`${init?.method} ${url}`];
+    return new Response(
+      typeof body === "string" ? body : JSON.stringify(body),
+      {
+        status,
+      }
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+describe("tool list", () => {
+  it("shows each tool", async () => {
+    await renderApp();
+    const history = within(
+      screen.getByRole("listitem", { name: HISTORY.name })
+    );
+    expect(history.getByText(`GET ${HISTORY.url}`)).toBeVisible();
+    expect(history.getByText("Read-only")).toBeVisible();
+    expect(
+      history.getByText("Parameters: hours, detailed (optional)")
+    ).toBeVisible();
+    const restart = within(
+      screen.getByRole("listitem", { name: RESTART.name })
+    );
+    expect(restart.getByText("Can make changes")).toBeVisible();
+  });
+
+  it("shows when there are no tools", async () => {
+    reply("GET /api/tools", { message: "", tools: [], errors: [] });
+    await renderApp();
+    expect(screen.getByText(/There are no tools yet/)).toBeVisible();
+  });
+
+  it("shows skipped files, and clears them after a reload", async () => {
+    reply("GET /api/tools", {
+      message: "",
+      tools: [],
+      errors: [{ file: "broken.json", error: "Invalid JSON" }],
+    });
+    const user = await renderApp();
+    expect(screen.getByText("broken.json")).toBeVisible();
+
+    reply("POST /api/tools/reload", {
+      message: "Loaded 1 tools",
+      tools: [HISTORY],
+      errors: [],
+    });
+    await user.click(screen.getByRole("button", { name: "Reload files" }));
+    expect(await screen.findByText("Loaded 1 tools")).toBeVisible();
+    expect(screen.queryByText("broken.json")).not.toBeInTheDocument();
+    expect(screen.getByText(HISTORY.name)).toBeVisible();
+  });
+
+  it("keeps the tools on screen when a reload fails", async () => {
+    const user = await renderApp();
+    reply("POST /api/tools/reload", { detail: "Restart the container" }, 503);
+    await user.click(screen.getByRole("button", { name: "Reload files" }));
+    expect(await screen.findByText("Restart the container")).toBeVisible();
+    expect(screen.getByText(HISTORY.name)).toBeVisible();
+  });
+
+  it("sends the whole definition when disabling a tool", async () => {
+    const user = await renderApp();
+    const disabled = { ...HISTORY, enabled: false };
+    reply("PUT /api/tools/get_history", { message: "", tool: disabled });
+    reply("GET /api/tools", { message: "", tools: [disabled], errors: [] });
+    await user.click(
+      screen.getByRole("switch", { name: "Enable get_history" })
+    );
+    expect(await screen.findByText("Disabled")).toBeVisible();
+    expect(sent("PUT /api/tools/get_history")).toEqual([disabled]);
+  });
+
+  it("leaves a tool enabled when disabling it fails", async () => {
+    const user = await renderApp();
+    reply("PUT /api/tools/get_history", { detail: "Disk is full" }, 500);
+    const toggle = screen.getByRole("switch", { name: "Enable get_history" });
+    await user.click(toggle);
+    expect(await screen.findByText("Disk is full")).toBeVisible();
+    expect(toggle).toBeChecked();
+  });
+});
+
+describe("tool editor", () => {
+  it("creates a tool with a parameter", async () => {
+    const user = await renderApp();
+    reply("POST /api/tools", { message: "Created tool", tool: HISTORY });
+    await user.click(screen.getByRole("button", { name: "New tool" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByLabelText(/^Name/), "get_status");
+    await user.type(dialog.getByLabelText(/^Description/), "Get the status.");
+    await user.type(
+      dialog.getByLabelText(/^URL/),
+      " http://upstream:9000/api "
+    );
+    await user.click(dialog.getByRole("button", { name: "Add parameter" }));
+    const param = within(dialog.getByRole("group", { name: "Parameter 1" }));
+    await user.type(param.getByLabelText(/^Name/), "verbose");
+    await user.type(param.getByLabelText(/^Description/), "More detail");
+    await user.click(param.getByLabelText(/^Type/));
+    await user.click(screen.getByRole("option", { name: "boolean" }));
+    await user.click(param.getByRole("switch", { name: "Required" }));
+    await user.click(dialog.getByRole("switch", { name: /^Read-only/ }));
+    await user.click(dialog.getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByText("Created tool")).toBeVisible();
+    expect(sent("POST /api/tools")).toEqual([
+      {
+        name: "get_status",
+        description: "Get the status.",
+        method: "GET",
+        url: "http://upstream:9000/api",
+        params: [
+          {
+            name: "verbose",
+            type: "boolean",
+            description: "More detail",
+            required: false,
+          },
+        ],
+        read_only: true,
+        enabled: true,
+      },
+    ]);
+  });
+
+  it("renames a tool and removes a parameter", async () => {
+    const user = await renderApp();
+    reply("PUT /api/tools/get_history", { message: "Updated", tool: HISTORY });
+    await user.click(screen.getByRole("button", { name: "Edit get_history" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const name = dialog.getAllByLabelText(/^Name/)[0];
+    await user.clear(name);
+    await user.type(name, "renamed");
+    await user.click(
+      dialog.getByRole("button", { name: "Remove parameter 1" })
+    );
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Updated")).toBeVisible();
+    expect(sent("PUT /api/tools/get_history")).toEqual([
+      { ...HISTORY, name: "renamed", params: [HISTORY.params[1]] },
+    ]);
+  });
+
+  it("keeps the form open and marks the fields the API rejects", async () => {
+    const user = await renderApp();
+    reply(
+      "PUT /api/tools/get_history",
+      {
+        detail: [
+          { loc: ["body", "name"], msg: "String should match pattern" },
+          {
+            loc: ["body", "params", 0, "name"],
+            msg: "Value error, 'class' is a reserved word",
+          },
+        ],
+      },
+      422
+    );
+    await user.click(screen.getByRole("button", { name: "Edit get_history" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Name: String should match pattern Parameter 1 name: 'class' is a reserved word"
+    );
+    const [name, firstParam, secondParam] = dialog.getAllByLabelText(/^Name/);
+    expect(name).toBeInvalid();
+    expect(firstParam).toBeInvalid();
+    expect(secondParam).toBeValid();
+  });
+});
+
+describe("tool tester", () => {
+  it("sends the arguments that were filled in and shows the result", async () => {
+    const user = await renderApp();
+    reply("POST /api/tools/get_history/test", {
+      message: "",
+      result: { temperature: 50 },
+    });
+    await user.click(screen.getByRole("button", { name: "Test get_history" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    await user.type(dialog.getByLabelText(/^hours/), "24");
+    await user.click(dialog.getByRole("button", { name: "Run" }));
+
+    expect(
+      await dialog.findByRole("region", { name: "Result" })
+    ).toHaveTextContent('{ "temperature": 50 }');
+    expect(sent("POST /api/tools/get_history/test")).toEqual([{ hours: "24" }]);
+  });
+
+  it("warns before running a tool that can make changes", async () => {
+    const user = await renderApp();
+    reply(
+      "POST /api/tools/restart/test",
+      { detail: "returned HTTP 500: broken" },
+      502
+    );
+    await user.click(screen.getByRole("button", { name: "Test restart" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("alert")).toHaveTextContent(/may change something/);
+    expect(sent("POST /api/tools/restart/test")).toEqual([]);
+
+    await user.click(dialog.getByRole("button", { name: "Run" }));
+    expect(await dialog.findByText("returned HTTP 500: broken")).toBeVisible();
+  });
+});
+
+describe("deleting", () => {
+  it("only deletes after confirming", async () => {
+    const user = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Delete restart" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    expect(sent("DELETE /api/tools/restart")).toEqual([]);
+
+    reply("DELETE /api/tools/restart", { message: "Deleted", tool: RESTART });
+    await user.click(screen.getByRole("button", { name: "Delete restart" }));
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Delete restart?" })
+    );
+    await user.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Deleted")).toBeVisible();
+    expect(sent("DELETE /api/tools/restart")).toHaveLength(1);
+  });
+
+  it("shows why a tool couldn't be deleted", async () => {
+    const user = await renderApp();
+    reply("DELETE /api/tools/restart", { detail: "It does not exist" }, 404);
+    await user.click(screen.getByRole("button", { name: "Delete restart" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(await dialog.findByText("It does not exist")).toBeVisible();
+  });
+});
+
+describe("connection problems", () => {
+  it("reloads the page when the session has expired", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    fetchMock.mockResolvedValue({ type: "opaqueredirect" } as Response);
+    render(<App />);
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(fetchMock.mock.calls[0][1]?.redirect).toBe("manual");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows when the server can't be reached", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await renderApp();
+    expect(screen.getByText("Could not reach the server")).toBeVisible();
+  });
+
+  it("shows the status when the reply isn't JSON", async () => {
+    reply("GET /api/tools", "<html>Bad Gateway</html>", 502);
+    await renderApp();
+    expect(screen.getByText("The server returned HTTP 502")).toBeVisible();
+  });
+});
