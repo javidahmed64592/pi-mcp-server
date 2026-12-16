@@ -169,7 +169,9 @@ Redirects aren't followed, because they could lead outside the allowed URLs.
 This repository contains no tools. To keep yours under version control, clone your own repository and point `TOOLS_DIRECTORY` at it. Only `.json` files at the top level are read, so it can have a README too.
 
 - Tools created through the API are written to that checkout, ready for you to commit.
+- Clone the repository before starting the container. If the directory doesn't exist, Docker creates an empty one owned by root.
 - After pulling changes, send a `POST` request to `/api/tools/reload`, or restart the container.
+- If you delete the directory and clone it again, restart the container. Docker stays attached to the old directory until then.
 
 Don't put passwords or API keys in tool files.
 

@@ -17,6 +17,7 @@ from pi_mcp_server.tool_registry import (
     ToolInvalidError,
     ToolNotFoundError,
     ToolRegistry,
+    ToolsDirectoryError,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,8 @@ def _http_errors() -> Generator[None]:
         raise HTTPException(status_code=ResponseCode.BAD_REQUEST, detail=str(e)) from e
     except ToolCallError as e:
         raise HTTPException(status_code=HTTP_BAD_GATEWAY, detail=str(e)) from e
+    except ToolsDirectoryError as e:
+        raise HTTPException(status_code=ResponseCode.SERVICE_UNAVAILABLE, detail=str(e)) from e
     except OSError as e:
         logger.exception("Could not write to the tools directory")
         raise HTTPException(

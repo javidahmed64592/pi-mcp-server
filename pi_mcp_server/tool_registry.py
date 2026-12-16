@@ -36,6 +36,10 @@ class ToolCallError(Exception):
     """The tool's endpoint could not be called or returned an error."""
 
 
+class ToolsDirectoryError(Exception):
+    """The tools directory can't be used."""
+
+
 class ToolRegistry:
     """Stores one JSON file per tool and keeps the MCP server's tools in step with them."""
 
@@ -70,12 +74,20 @@ class ToolRegistry:
         return self._tools[name]
 
     def load(self) -> None:
-        """Replace the loaded tools with the files on disk, skipping any file that isn't valid."""
+        """Replace the loaded tools with the files on disk, skipping any file that isn't valid.
+
+        :raise ToolsDirectoryError: If the directory was deleted while mounted in a container
+        """
+        self._directory.mkdir(parents=True, exist_ok=True)
+        if self._directory.stat().st_nlink == 0:
+            # A bind mount stays attached to a deleted directory, even if a new one is created at the same path
+            msg = "The tools directory was deleted or replaced on the host. Restart the container to use the new one."
+            raise ToolsDirectoryError(msg)
+
         for name in list(self._tools):
             self._unregister(name)
         self.errors = []
 
-        self._directory.mkdir(parents=True, exist_ok=True)
         for path in sorted(self._directory.glob(f"*{TOOL_FILE_SUFFIX}")):
             try:
                 spec = self._read(path)
