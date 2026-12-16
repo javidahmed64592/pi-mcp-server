@@ -1,45 +1,68 @@
 import { createTheme } from "@mui/material/styles";
 
-export const MONOSPACE =
-  'ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace';
+// No web fonts, because the Content Security Policy can block font hosts
+export const MONOSPACE = '"JetBrains Mono", "Fira Code", Consolas, monospace';
 
-// Matches the rocket-auth-server login page
+const GREEN = "#00ff41";
+const BACKGROUND = "#0a0a0a";
+const BORDER = "#333333";
+
+// The neon terminal theme. This file is the same in every MUI site, and the Tailwind sites have the same colours in
+// src/app/globals.css.
 const theme = createTheme({
   palette: {
     mode: "dark",
     background: {
-      default: "#1a1a1a",
-      paper: "#282a28",
+      default: BACKGROUND,
+      paper: "#111111",
     },
     primary: {
-      main: "#00a80e",
-      light: "#57BB53",
+      main: GREEN,
+      contrastText: BACKGROUND,
+    },
+    success: {
+      main: GREEN,
+    },
+    warning: {
+      main: "#ffaa00",
     },
     error: {
-      main: "#ff5277",
+      main: "#ff0040",
+    },
+    info: {
+      main: "#00bfff",
     },
     text: {
-      primary: "#d7efd5",
-      secondary: "#9dbb9b",
+      primary: "#ffffff",
+      secondary: "#888888",
     },
-    divider: "#3a3d3a",
+    divider: BORDER,
   },
   shape: {
-    borderRadius: 10,
+    borderRadius: 8,
   },
   typography: {
-    // System fonts, because the Content Security Policy blocks font hosts
-    fontFamily: 'system-ui, "Segoe UI", Roboto, sans-serif',
+    fontFamily: MONOSPACE,
+    h4: { color: GREEN, fontWeight: 700 },
+    h5: { color: GREEN, fontWeight: 700 },
+    h6: { color: GREEN, fontWeight: 700 },
     button: {
       textTransform: "none",
       fontWeight: 600,
     },
   },
   components: {
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          borderRadius: 4,
+        },
+      },
+    },
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
-          backgroundColor: "#1a1a1a",
+          backgroundColor: BACKGROUND,
         },
       },
     },
@@ -47,6 +70,7 @@ const theme = createTheme({
       styleOverrides: {
         root: {
           backgroundImage: "none",
+          border: `1px solid ${BORDER}`,
         },
       },
     },

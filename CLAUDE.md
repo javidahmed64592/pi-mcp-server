@@ -55,4 +55,5 @@ docker compose down              # Stop and remove container
 - Docstrings on everything, with `:param type name:` fields where they help
 - Errors are raised from a message variable (`msg = ...`), as Ruff requires
 - Tests replace endpoints with the `mock_upstream` fixture and use temporary tool directories
+- The neon terminal theme in `src/lib/theme.ts` is the same file in `rocket-auth-server` and `rust-base-server`. Change it in all of them.
 - The version in `pyproject.toml` must match `uv.lock` and the dashboard's `package.json`

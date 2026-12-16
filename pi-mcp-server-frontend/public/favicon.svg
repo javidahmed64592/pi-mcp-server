@@ -1,14 +1,14 @@
 <svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>Pi MCP Server logo</title>
-  <rect x="8" y="8" width="112" height="112" rx="26" fill="#1a1a1a" stroke="#2b2c2b" stroke-width="2" />
-  <g fill="none" stroke="#57BB53" stroke-width="7" stroke-linecap="round">
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#0a0a0a" stroke="#333333" stroke-width="2" />
+  <g fill="none" stroke="#00ff41" stroke-width="7" stroke-linecap="round">
     <path d="M64 64 L38 38 M64 64 L92 44 M64 64 L44 92 M64 64 L88 88" />
   </g>
-  <g fill="#00a80e">
+  <g fill="#00b32d">
     <circle cx="36" cy="36" r="10" />
     <circle cx="94" cy="43" r="10" />
     <circle cx="43" cy="94" r="10" />
     <circle cx="90" cy="90" r="10" />
   </g>
-  <circle cx="64" cy="64" r="17" fill="#57BB53" />
+  <circle cx="64" cy="64" r="17" fill="#00ff41" />
 </svg>
