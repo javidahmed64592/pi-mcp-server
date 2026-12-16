@@ -10,7 +10,7 @@
 # Pi MCP Server
 
 A self-hosted [MCP](https://modelcontextprotocol.io/) server for building tools from HTTP endpoints.
-Describe an endpoint on your network as a tool, and MCP clients such as Claude Code can use it straight away, with no code to write and no restart.
+Describe an endpoint on your network as a tool in the dashboard, and MCP clients such as Claude Code can use it, with no code to write and no restart.
 
 <!-- omit from toc -->
 ## Table of Contents
@@ -134,7 +134,9 @@ sudo usermod -aG docker ${USER}
 
 ### Creating a Tool
 
-Each tool is a JSON file in the tools directory, named after the tool. Create tools from the Swagger page at `/api/docs`, or write the files yourself.
+Open the server's URL in a browser to use the dashboard. From there you can create, edit, test, disable and delete tools, and see any tool files that were skipped.
+
+Each tool is a JSON file in the tools directory, named after the tool, so you can also write the files yourself:
 
 ```json
 {
@@ -170,12 +172,14 @@ This repository contains no tools. To keep yours under version control, clone yo
 
 - Tools created through the API are written to that checkout, ready for you to commit.
 - Clone the repository before starting the container. If the directory doesn't exist, Docker creates an empty one owned by root.
-- After pulling changes, send a `POST` request to `/api/tools/reload`, or restart the container.
+- After pulling changes, use **Reload files** in the dashboard.
 - If you delete the directory and clone it again, restart the container. Docker stays attached to the old directory until then.
 
 Don't put passwords or API keys in tool files.
 
 ### API
+
+The dashboard uses these endpoints, which are also on the Swagger page at `/api/docs`.
 
 | Method | Path | Description |
 | --- | --- | --- |

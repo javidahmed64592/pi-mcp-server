@@ -1,5 +1,22 @@
 # Multi-stage Dockerfile for Pi MCP Server
-# Stage 1: Backend build stage - build wheel using uv
+# Stage 1: Frontend build stage - build the dashboard
+FROM node:25-alpine AS frontend-builder
+
+WORKDIR /frontend
+
+# Copy frontend package files
+COPY pi-mcp-server-frontend/package*.json ./
+
+# Install dependencies
+RUN npm ci
+
+# Copy frontend source
+COPY pi-mcp-server-frontend/ ./
+
+# Build static files
+RUN npm run build
+
+# Stage 2: Backend build stage - build wheel using uv
 FROM python:3.13-slim AS backend-builder
 
 WORKDIR /build
@@ -14,13 +31,13 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 COPY pi_mcp_server/ ./pi_mcp_server/
 COPY pyproject.toml .here LICENSE README.md ./
 
-# Copy static files
-COPY static/ ./static/
+# Copy built frontend from previous stage
+COPY --from=frontend-builder /frontend/out ./static/
 
 # Build the wheel
 RUN uv build --wheel
 
-# Stage 2: Runtime stage
+# Stage 3: Runtime stage
 FROM python:3.13-slim
 
 WORKDIR /app

@@ -56,6 +56,11 @@ docker-compose.dev.yml
 # Tests
 tests/
 
+# Frontend build artifacts
+pi-mcp-server-frontend/node_modules/
+pi-mcp-server-frontend/out/
+pi-mcp-server-frontend/coverage/
+
 # Miscellaneous
 .DS_Store
 *.bak
