@@ -1,20 +1,23 @@
 services:
-  python-template-server:
-    image: ${IMAGE:-ghcr.io/javidahmed64592/python-template-server:latest}
+  pi-mcp-server:
+    image: ${IMAGE:-ghcr.io/javidahmed64592/pi-mcp-server:latest}
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: python-template-server
-    ports:
-      - "${PORT:-8000}:${PORT:-8000}"
+    container_name: pi-mcp-server
     environment:
       - HOST=${HOST:-0.0.0.0}
       - PORT=${PORT:-8000}
       - NGINX_PROXY_URL=${NGINX_PROXY_URL:-}
+      - TOOLS_DIRECTORY=/app/tools
     volumes:
       - ./.env:/app/.env
-      - logs:/app/logs
+      - ./logs:/app/logs
+      - ${TOOLS_DIRECTORY:-./tools}:/app/tools
+    networks:
+      - authnet
     restart: unless-stopped
 
-volumes:
-  logs:
+networks:
+  authnet:
+    external: true

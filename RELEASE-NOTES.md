@@ -1,6 +1,6 @@
-## Python Template Server v{{VERSION}}
+## Pi MCP Server v{{VERSION}}
 
-**A template FastAPI server with production-ready configuration.**
+**A self-hosted MCP server for building tools from HTTP endpoints.**
 
 ### Quick Start
 
@@ -13,12 +13,12 @@ cd {{PACKAGE_NAME}}_{{VERSION}}
 # Set up environment variables
 cp .env.example .env
 
+# Set MCP_TOKEN, NGINX_PROXY_URL and TOOLS_ALLOWED_BASE_URLS in .env
+
 # Run the container using Docker Compose
 docker compose up -d
 ```
 
-### Access Points
+### Access
 
-- **API Server**: http://localhost:8000/api
-- **Swagger UI**: http://localhost:8000/api/docs
-- **ReDoc**: http://localhost:8000/api/redoc
+The container publishes no ports. It joins the `authnet` Docker network created by [rocket-auth-server](https://github.com/javidahmed64592/rocket-auth-server), whose nginx proxy serves it behind a login. See the README for details.

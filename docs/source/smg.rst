@@ -49,26 +49,6 @@ To include extra dependencies:
    uv sync --extra docs
    uv sync --all-extras
 
-Architecture Overview
-~~~~~~~~~~~~~~~~~~~~~
-
-This module uses a ``TemplateServer`` base class that provides reusable infrastructure for building FastAPI applications.
-
-**TemplateServer Responsibilities:**
-
-- **Middleware Setup:** Request logging, security headers, and optional CORS
-- **Rate Limiting:** Configurable request throttling per endpoint
-- **Static File Serving:** FastAPI's StaticFiles mounting with custom 404.html support
-- **Configuration:** JSON-based config loading and validation
-
-**Application-Specific Servers:**
-
-- Define custom API endpoints via ``setup_routes()``
-- Implement domain-specific business logic
-- Validate custom configuration models via ``validate_config()``
-
-This separation ensures that cross-cutting concerns (security, logging etc.) are handled by the base class, while application developers focus on building their API functionality.
-
 Running the Backend
 ~~~~~~~~~~~~~~~~~~~
 

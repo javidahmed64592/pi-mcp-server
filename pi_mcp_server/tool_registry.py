@@ -1,0 +1,274 @@
+"""Registry that stores tool definitions as files and serves them over MCP."""
+
+import inspect
+import json
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, Any
+
+import httpx2
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import Field, TypeAdapter, ValidationError
+
+from pi_mcp_server.constants import MAX_ERROR_BODY_LENGTH, TOOL_FILE_SUFFIX
+from pi_mcp_server.models import ToolFileError, ToolMethod, ToolSpec
+from pi_mcp_server.url_allowlist import UrlAllowlist
+
+logger = logging.getLogger(__name__)
+
+
+class ToolNotFoundError(Exception):
+    """The tool does not exist."""
+
+
+class ToolExistsError(Exception):
+    """A tool with the same name already exists."""
+
+
+class ToolInvalidError(Exception):
+    """The tool definition or its arguments are not valid."""
+
+
+class ToolCallError(Exception):
+    """The tool's endpoint could not be called or returned an error."""
+
+
+class ToolRegistry:
+    """Stores one JSON file per tool and keeps the MCP server's tools in step with them."""
+
+    def __init__(self, mcp: MCPServer, directory: Path, allowlist: UrlAllowlist, timeout_seconds: float) -> None:
+        """Initialize the ToolRegistry.
+
+        :param MCPServer mcp: The MCP server to register tools with
+        :param Path directory: Directory containing the tool files
+        :param UrlAllowlist allowlist: URLs that tools can call
+        :param float timeout_seconds: How long to wait for a tool's endpoint
+        """
+        self._mcp = mcp
+        self._directory = directory
+        self._allowlist = allowlist
+        self._timeout_seconds = timeout_seconds
+        self._tools: dict[str, ToolSpec] = {}
+        self.errors: list[ToolFileError] = []
+
+    @property
+    def tools(self) -> list[ToolSpec]:
+        """All loaded tools, sorted by name."""
+        return sorted(self._tools.values(), key=lambda spec: spec.name)
+
+    def get(self, name: str) -> ToolSpec:
+        """Get a tool by name.
+
+        :raise ToolNotFoundError: If the tool does not exist
+        """
+        if name not in self._tools:
+            msg = f"Tool '{name}' does not exist"
+            raise ToolNotFoundError(msg)
+        return self._tools[name]
+
+    def load(self) -> None:
+        """Replace the loaded tools with the files on disk, skipping any file that isn't valid."""
+        for name in list(self._tools):
+            self._unregister(name)
+        self.errors = []
+
+        self._directory.mkdir(parents=True, exist_ok=True)
+        for path in sorted(self._directory.glob(f"*{TOOL_FILE_SUFFIX}")):
+            try:
+                spec = self._read(path)
+            except (OSError, ValueError) as e:
+                error = _format_validation_error(e) if isinstance(e, ValidationError) else str(e)
+                logger.error("Skipping tool file %s: %s", path.name, error)  # noqa: TRY400
+                self.errors.append(ToolFileError(file=path.name, error=error))
+            else:
+                self._register(spec)
+
+        logger.info("Loaded %d tools from %s (%d skipped)", len(self._tools), self._directory, len(self.errors))
+
+    def create(self, spec: ToolSpec) -> None:
+        """Add a new tool.
+
+        :raise ToolExistsError: If the name is taken
+        :raise ToolInvalidError: If the URL is not allowed
+        """
+        self._check_name_is_free(spec.name)
+        self._check_url(spec)
+        self._save(spec)
+        self._register(spec)
+        logger.info("Created tool: %s", spec.name)
+
+    def replace(self, name: str, spec: ToolSpec) -> None:
+        """Replace a tool, renaming it if the new definition has a different name.
+
+        :raise ToolNotFoundError: If the tool does not exist
+        :raise ToolExistsError: If the new name is taken
+        :raise ToolInvalidError: If the URL is not allowed
+        """
+        self.get(name)
+        if spec.name != name:
+            self._check_name_is_free(spec.name)
+        self._check_url(spec)
+        self._save(spec)
+        if spec.name != name:
+            self._path(name).unlink(missing_ok=True)
+        self._unregister(name)
+        self._register(spec)
+        logger.info("Replaced tool: %s", name if spec.name == name else f"{name} -> {spec.name}")
+
+    def delete(self, name: str) -> ToolSpec:
+        """Delete a tool.
+
+        :return ToolSpec: The deleted tool
+        :raise ToolNotFoundError: If the tool does not exist
+        """
+        spec = self.get(name)
+        self._path(name).unlink(missing_ok=True)
+        self._unregister(name)
+        logger.info("Deleted tool: %s", name)
+        return spec
+
+    async def call(self, name: str, arguments: dict[str, Any]) -> str:
+        """Call a tool's endpoint.
+
+        :param str name: The name of the tool
+        :param dict[str, Any] arguments: Arguments for the tool
+        :return str: The body of the response
+        :raise ToolNotFoundError: If the tool does not exist
+        :raise ToolInvalidError: If the arguments are not valid
+        :raise ToolCallError: If the endpoint can't be reached or returns anything other than a success
+        """
+        spec = self.get(name)
+        values = self._validate_arguments(spec, arguments)
+        is_get = spec.method is ToolMethod.GET
+
+        try:
+            async with httpx2.AsyncClient(timeout=self._timeout_seconds, follow_redirects=False) as client:
+                response = await client.request(
+                    spec.method.value,
+                    spec.url,
+                    # Servers built on python-template-server redirect requests that don't appear to come from a proxy
+                    headers={"X-Forwarded-Proto": "https"},
+                    params=values if is_get else None,
+                    json=None if is_get else values,
+                )
+        except httpx2.TimeoutException as e:
+            msg = f"{spec.url} did not respond within {self._timeout_seconds:g} seconds"
+            raise ToolCallError(msg) from e
+        except httpx2.HTTPError as e:
+            msg = f"Could not call {spec.url}: {e or type(e).__name__}"
+            raise ToolCallError(msg) from e
+
+        if not response.is_success:
+            # Redirects aren't followed, because they could lead outside the allowed base URLs
+            detail = response.headers.get("location") if response.is_redirect else response.text[:MAX_ERROR_BODY_LENGTH]
+            msg = f"{spec.url} returned HTTP {response.status_code}: {detail}"
+            raise ToolCallError(msg)
+        return response.text
+
+    def _path(self, name: str) -> Path:
+        """Get the path of a tool's file."""
+        return self._directory / f"{name}{TOOL_FILE_SUFFIX}"
+
+    def _check_name_is_free(self, name: str) -> None:
+        """Check that a name isn't used by a loaded tool or by a file that was skipped."""
+        if name in self._tools or self._path(name).exists():
+            msg = f"Tool '{name}' already exists"
+            raise ToolExistsError(msg)
+
+    def _check_url(self, spec: ToolSpec) -> None:
+        """Check that a tool's URL is allowed."""
+        try:
+            self._allowlist.check(spec.url)
+        except ValueError as e:
+            raise ToolInvalidError(str(e)) from e
+
+    def _read(self, path: Path) -> ToolSpec:
+        """Read and check a tool's file."""
+        spec = ToolSpec.model_validate_json(path.read_text(encoding="utf-8"))
+        if spec.name != path.stem:
+            msg = f"The file name must match the tool name: {spec.name}{TOOL_FILE_SUFFIX}"
+            raise ValueError(msg)
+        self._allowlist.check(spec.url)
+        return spec
+
+    def _save(self, spec: ToolSpec) -> None:
+        """Write a tool's file, swapping it in so that an interrupted write can't leave a broken file."""
+        path = self._path(spec.name)
+        temporary_path = path.with_suffix(".tmp")
+        temporary_path.write_text(json.dumps(spec.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8")
+        temporary_path.replace(path)
+
+    def _register(self, spec: ToolSpec) -> None:
+        """Add a tool to the registry and, if it's enabled, to the MCP server."""
+        if spec.enabled:
+            self._mcp.add_tool(
+                self._build_handler(spec),
+                name=spec.name,
+                description=spec.description,
+                annotations=ToolAnnotations(read_only_hint=spec.read_only),
+                structured_output=False,
+            )
+        self._tools[spec.name] = spec
+
+    def _unregister(self, name: str) -> None:
+        """Remove a tool from the registry and the MCP server."""
+        if self._tools.pop(name).enabled:
+            self._mcp.remove_tool(name)
+
+    def _build_handler(self, spec: ToolSpec) -> Callable[..., Any]:
+        """Build the function that the MCP server calls, with a signature that describes the tool's parameters."""
+
+        async def handler(**arguments: Any) -> str:  # noqa: ANN401
+            try:
+                return await self.call(spec.name, arguments)
+            except (ToolNotFoundError, ToolInvalidError, ToolCallError) as e:
+                raise ToolError(str(e)) from e
+
+        parameters = []
+        for param in spec.params:
+            annotation: Any = param.type.python_type if param.required else param.type.python_type | None
+            parameters.append(
+                inspect.Parameter(
+                    param.name,
+                    inspect.Parameter.KEYWORD_ONLY,
+                    default=inspect.Parameter.empty if param.required else None,
+                    annotation=Annotated[annotation, Field(description=param.description)],
+                )
+            )
+        handler.__name__ = spec.name
+        handler.__signature__ = inspect.Signature(parameters, return_annotation=str)  # ty:ignore[missing-attribute]
+        return handler
+
+    @staticmethod
+    def _validate_arguments(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Check arguments against a tool's parameters, leaving out optional ones that weren't given."""
+        unknown = sorted(set(arguments) - {param.name for param in spec.params})
+        if unknown:
+            msg = f"Unknown arguments: {', '.join(unknown)}"
+            raise ToolInvalidError(msg)
+
+        values = {}
+        for param in spec.params:
+            value = arguments.get(param.name)
+            if value is None:
+                if param.required:
+                    msg = f"Missing argument: {param.name}"
+                    raise ToolInvalidError(msg)
+                continue
+            try:
+                values[param.name] = TypeAdapter(param.type.python_type).validate_python(value)
+            except ValidationError as e:
+                msg = f"Argument '{param.name}' must be of type {param.type.value}"
+                raise ToolInvalidError(msg) from e
+        return values
+
+
+def _format_validation_error(error: ValidationError) -> str:
+    """Summarize a validation error on one line."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}" if item["loc"] else item["msg"]
+        for item in error.errors()
+    )

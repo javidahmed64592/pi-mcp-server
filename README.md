@@ -1,61 +1,113 @@
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB.svg?style=flat&logo=python&logoColor=ffd343)](https://docs.python.org/3.13/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Latest-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![CI](https://img.shields.io/github/actions/workflow/status/javidahmed64592/python-template-server/ci.yml?branch=main&style=flat-square&label=CI&logo=github)](https://github.com/javidahmed64592/python-template-server/actions/workflows/ci.yml)
-[![Build](https://img.shields.io/github/actions/workflow/status/javidahmed64592/python-template-server/build.yml?branch=main&style=flat-square&label=Build&logo=github)](https://github.com/javidahmed64592/python-template-server/actions/workflows/build.yml)
-[![Docs](https://img.shields.io/github/actions/workflow/status/javidahmed64592/python-template-server/docs.yml?branch=main&style=flat-square&label=Docs&logo=github)](https://github.com/javidahmed64592/python-template-server/actions/workflows/docs.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/javidahmed64592/python-template-server/docker.yml?branch=main&style=flat-square&label=Docker&logo=github)](https://github.com/javidahmed64592/python-template-server/actions/workflows/docker.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/javidahmed64592/pi-mcp-server/ci.yml?branch=main&style=flat-square&label=CI&logo=github)](https://github.com/javidahmed64592/pi-mcp-server/actions/workflows/ci.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/javidahmed64592/pi-mcp-server/build.yml?branch=main&style=flat-square&label=Build&logo=github)](https://github.com/javidahmed64592/pi-mcp-server/actions/workflows/build.yml)
+[![Docs](https://img.shields.io/github/actions/workflow/status/javidahmed64592/pi-mcp-server/docs.yml?branch=main&style=flat-square&label=Docs&logo=github)](https://github.com/javidahmed64592/pi-mcp-server/actions/workflows/docs.yml)
+[![Docker](https://img.shields.io/github/actions/workflow/status/javidahmed64592/pi-mcp-server/docker.yml?branch=main&style=flat-square&label=Docker&logo=github)](https://github.com/javidahmed64592/pi-mcp-server/actions/workflows/docker.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 <!-- omit from toc -->
-# Python Template Server
+# Pi MCP Server
 
-A production-ready FastAPI server template with built-in authentication, rate limiting and security headers.
-This repository provides a solid foundation for building secure, observable FastAPI applications.
+A self-hosted [MCP](https://modelcontextprotocol.io/) server for building tools from HTTP endpoints.
+Describe an endpoint on your network as a tool, and MCP clients such as Claude Code can use it straight away, with no code to write and no restart.
 
 <!-- omit from toc -->
 ## Table of Contents
-- [Features](#features)
-- [Architecture](#architecture)
+- [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
   - [Installation](#installation)
   - [Configuration](#configuration)
+  - [Network Access](#network-access)
   - [Managing the Container](#managing-the-container)
-- [Using as a Template](#using-as-a-template)
+- [Tools](#tools)
+  - [Creating a Tool](#creating-a-tool)
+  - [Keeping Tools in a Private Repository](#keeping-tools-in-a-private-repository)
+  - [API](#api)
+- [Connecting Claude Code](#connecting-claude-code)
 - [License](#license)
 
-## Features
+## Prerequisites
 
-- **TemplateServer Base Class**: Reusable foundation with middleware, auth, and rate limiting
-- **FastAPI Framework**: Modern, fast, async-ready web framework
-- **CORS Support**: Configurable cross-origin resource sharing for frontend integration
-- **Static File Serving**: FastAPI's StaticFiles mounting with custom 404.html support
-- **Docker Support**: Multi-stage builds with docker-compose orchestration
-
-## Architecture
-
-This project uses a **`TemplateServer` base class** that encapsulates cross-cutting concerns:
-
-- **Request Logging**: All requests/responses logged with client IP tracking
-- **Security Headers**: HSTS/CSP/X-Frame-Options automatically applied
-- **Rate Limiting**: Configurable limits using `slowapi` (in-memory/Redis/Memcached)
-- **CORS Middleware**: Optional cross-origin support for frontend applications
-- **Static File Serving**: Serve SPAs or static assets using FastAPI's StaticFiles mounting
-
-**Application-specific servers** (like `ExampleServer` in `main.py`) extend `TemplateServer` to implement domain-specific endpoints and business logic.
-The base class handles all infrastructure concerns, letting you focus on your API functionality.
+- Docker and Docker Compose installed
+- [rocket-auth-server](https://github.com/javidahmed64592/rocket-auth-server), or another nginx setup that puts a login in front of everything except `/mcp`
 
 ## Quick Start
 
 ### Installation
 
-Download the latest release from [GitHub Releases](https://github.com/javidahmed64592/python-template-server/releases).
+Download the latest release from [GitHub Releases](https://github.com/javidahmed64592/pi-mcp-server/releases).
 
 ### Configuration
 
 Rename `.env.example` to `.env` and edit it to configure the server.
 
-- `HOST`: Server host address (default: 0.0.0.0)
-- `PORT`: Server port (default: 8000)
+| Variable | Description |
+| --- | --- |
+| `HOST` | Server host address (default: 0.0.0.0) |
+| `PORT` | Server port (default: 8000) |
+| `NGINX_PROXY_URL` | Public URL of the server, such as `https://mcp.example.com`. MCP requests for any other hostname are refused, apart from local ones. |
+| `MCP_TOKEN` | Token that MCP clients send. Required. Generate one with `openssl rand -hex 32`. |
+| `TOOLS_DIRECTORY` | Directory containing the tool files (default: `./tools`) |
+| `TOOLS_ALLOWED_BASE_URLS` | Comma-separated URLs that tools can call, such as `http://my-app:8000/api/`. Tools can't call anything else. |
+
+How long to wait for a tool's endpoint is set by `tools.timeout_seconds` in `configuration/config.json`. This file is part of the image, so rebuild it after a change.
+
+### Network Access
+
+The container publishes no ports, so it can only be reached through the rocket-auth-server nginx proxy.
+Both stacks share the `authnet` Docker network, so start rocket-auth-server first to create it.
+
+| Path | Protected by |
+| --- | --- |
+| `/mcp` | The bearer token, checked by this server. MCP clients can't follow a browser login. |
+| Everything else | **The nginx login only.** Anyone who can reach `/api/tools` directly can change the tools. |
+
+Add this to rocket-auth-server as `nginx/templates/mcp-site.conf.template`, then recreate its nginx container:
+
+```nginx
+server {
+    listen 80;
+    server_name mcp${AUTH_COOKIE_DOMAIN};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name mcp${AUTH_COOKIE_DOMAIN};
+    include /etc/nginx/snippets/ssl.conf;
+    include /etc/nginx/snippets/auth.conf;
+
+    set $upstream_mcp pi-mcp-server:8000;
+
+    location = /mcp {
+        proxy_pass http://$upstream_mcp;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 310s;
+    }
+
+    location / {
+        auth_request /internal/auth-verify;
+        error_page 401 = /internal/login-redirect;
+        add_header Cache-Control "no-store" always;
+
+        proxy_pass http://$upstream_mcp;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 310s;
+    }
+}
+```
+
+To run the server without the proxy for local development, use the override file from this repository, which publishes the port on `127.0.0.1` only:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+```
 
 ### Managing the Container
 
@@ -70,7 +122,7 @@ docker compose down
 docker compose pull && docker compose up -d
 
 # View the logs
-docker compose logs -f python-template-server
+docker compose logs -f pi-mcp-server
 ```
 
 **Note:** You may need to add your user to the Docker group and log out/in for permission changes to take effect:
@@ -78,16 +130,68 @@ docker compose logs -f python-template-server
 sudo usermod -aG docker ${USER}
 ```
 
-## Using as a Template
+## Tools
 
-To create your own server:
+### Creating a Tool
 
-1. **Create a subclass of `TemplateServer`** (see `python_template_server/main.py:ExampleServer` as reference)
-2. **Implement required methods**:
-   - `validate_config()`: Validate your config model
-   - `setup_routes()`: Define your API endpoints
-3. **Add custom routes** to the `setup_routes()` method
-4. **Configure** via `configuration/config.json`
+Each tool is a JSON file in the tools directory, named after the tool. Create tools from the Swagger page at `/api/docs`, or write the files yourself.
+
+```json
+{
+  "name": "get_temperature_history",
+  "description": "Get temperature readings in Celsius for a recent period. Use for questions about trends.",
+  "method": "GET",
+  "url": "http://my-app:8000/api/temperature",
+  "params": [
+    {
+      "name": "hours",
+      "type": "integer",
+      "description": "How many hours to look back",
+      "required": true
+    }
+  ],
+  "read_only": true,
+  "enabled": true
+}
+```
+
+- `description` is what the model reads when it chooses a tool. Say what it returns and when to use it.
+- `name` can contain lowercase letters, digits and underscores, and must start with a letter.
+- `method` is `GET`, which sends parameters as a query string, or `POST`, which sends them as a JSON body.
+- `type` is `string`, `integer`, `number` or `boolean`. Optional parameters are left out of the request when they aren't given.
+- `read_only` tells MCP clients that the tool changes nothing.
+- `enabled` hides a tool from MCP clients when it's `false`.
+
+Redirects aren't followed, because they could lead outside the allowed URLs.
+
+### Keeping Tools in a Private Repository
+
+This repository contains no tools. To keep yours under version control, clone your own repository and point `TOOLS_DIRECTORY` at it. Only `.json` files at the top level are read, so it can have a README too.
+
+- Tools created through the API are written to that checkout, ready for you to commit.
+- After pulling changes, send a `POST` request to `/api/tools/reload`, or restart the container.
+
+Don't put passwords or API keys in tool files.
+
+### API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/tools` | List tools, and any files that were skipped with the reason |
+| POST | `/api/tools` | Create a tool |
+| PUT | `/api/tools/{name}` | Replace or rename a tool |
+| DELETE | `/api/tools/{name}` | Delete a tool |
+| POST | `/api/tools/{name}/test` | Call a tool with a JSON object of arguments and return the result |
+| POST | `/api/tools/reload` | Load the tool files again |
+
+## Connecting Claude Code
+
+```sh
+claude mcp add --transport http --scope user pi-tools https://mcp.example.com/mcp \
+  --header "Authorization: Bearer <MCP_TOKEN>"
+```
+
+Run `/mcp` in Claude Code to check the connection, and to reconnect if a new tool doesn't appear.
 
 ## License
 

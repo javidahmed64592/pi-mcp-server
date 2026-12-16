@@ -1,4 +1,4 @@
-# Multi-stage Dockerfile for Python Template Server
+# Multi-stage Dockerfile for Pi MCP Server
 # Stage 1: Backend build stage - build wheel using uv
 FROM python:3.13-slim AS backend-builder
 
@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 # Copy backend source files
-COPY python_template_server/ ./python_template_server/
+COPY pi_mcp_server/ ./pi_mcp_server/
 COPY pyproject.toml .here LICENSE README.md ./
 
 # Copy static files
@@ -56,4 +56,4 @@ EXPOSE $PORT
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:$PORT/api/health', context=__import__('ssl')._create_unverified_context()).read()" || exit 1
 
-CMD ["python-template-server"]
+CMD ["pi-mcp-server"]
