@@ -57,9 +57,13 @@ docker-compose.dev.yml
 tests/
 
 # Frontend build artifacts
+pi-mcp-server-frontend/.next/
+pi-mcp-server-frontend/coverage/
 pi-mcp-server-frontend/node_modules/
 pi-mcp-server-frontend/out/
-pi-mcp-server-frontend/coverage/
+
+# Static files (built in Docker)
+static/
 
 # Miscellaneous
 .DS_Store
