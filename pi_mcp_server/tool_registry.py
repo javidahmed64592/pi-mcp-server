@@ -10,8 +10,9 @@ from typing import Annotated, Any
 import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.tools import Tool
 from mcp.types import ToolAnnotations
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import ConfigDict, Field, TypeAdapter, ValidationError
 
 from pi_mcp_server.constants import MAX_ERROR_BODY_LENGTH, TOOL_FILE_SUFFIX
 from pi_mcp_server.models import ToolFileError, ToolMethod, ToolSpec
@@ -226,13 +227,15 @@ class ToolRegistry:
     def _register(self, spec: ToolSpec) -> None:
         """Add a tool to the registry and, if it's enabled, to the MCP server."""
         if spec.enabled:
-            self._mcp.add_tool(
+            # MCPServer.add_tool only passes this on, but doesn't return the tool, which needs changing
+            tool = self._mcp._tool_manager.add_tool(
                 self._build_handler(spec),
                 name=spec.name,
                 description=spec.description,
                 annotations=ToolAnnotations(read_only_hint=spec.read_only),
                 structured_output=False,
             )
+            _forbid_unknown_arguments(tool)
         self._tools[spec.name] = spec
 
     def _unregister(self, name: str) -> None:
@@ -286,6 +289,18 @@ class ToolRegistry:
                 msg = f"Argument '{param.name}' must be of type {param.type.value}"
                 raise ToolInvalidError(msg) from e
         return values
+
+
+def _forbid_unknown_arguments(tool: Tool) -> None:
+    """Make the MCP server refuse arguments that a tool doesn't have, and say so in the tool's schema.
+
+    The MCP library drops them before calling the handler, so a misspelt argument would be ignored without an error.
+
+    :param Tool tool: The tool, as the MCP server holds it
+    """
+    arg_model = tool.fn_metadata.arg_model
+    tool.fn_metadata.arg_model = type(arg_model.__name__, (arg_model,), {"model_config": ConfigDict(extra="forbid")})
+    tool.parameters["additionalProperties"] = False
 
 
 def _format_validation_error(error: ValidationError) -> str:
