@@ -87,7 +87,7 @@ class TestMcpAccess:
         monkeypatch.setenv("TOOLS_DIRECTORY", str(tools_directory))
         monkeypatch.setenv("NGINX_PROXY_URL", "https://mcp.example.com")
         server = PiMcpServer(config=PiMcpServerConfig())
-        headers = HEADERS | {"Host": host, "X-Forwarded-Proto": "https"}
+        headers = HEADERS | {"Host": host}
         with TestClient(server.app) as client:
             response = client.post("/mcp", headers=headers, json=mcp_request("tools/list"))
         assert response.status_code == status
