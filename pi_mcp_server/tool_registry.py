@@ -172,8 +172,7 @@ class ToolRegistry:
                 response = await client.request(
                     spec.method.value,
                     spec.url,
-                    # Servers built on python-template-server redirect requests that don't appear to come from a proxy
-                    headers={"x-forwarded-proto": "https"} | self._headers.for_url(spec.url),
+                    headers=self._headers.for_url(spec.url),
                     params=values if is_get else None,
                     json=None if is_get else values,
                 )
