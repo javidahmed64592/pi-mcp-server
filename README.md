@@ -18,8 +18,8 @@ Describe an endpoint on your network as a tool in the dashboard, and MCP clients
 - [Quick Start](#quick-start)
   - [Installation](#installation)
   - [Configuration](#configuration)
-  - [Network Access](#network-access)
   - [Managing the Container](#managing-the-container)
+- [Running Behind rocket-auth-server](#running-behind-rocket-auth-server)
 - [Tools](#tools)
   - [Creating a Tool](#creating-a-tool)
   - [API Keys](#api-keys)
@@ -55,17 +55,45 @@ Rename `.env.example` to `.env` and edit it to configure the server.
 
 How long to wait for a tool's endpoint is set by `tools.timeout_seconds` in `configuration/config.json`. This file is part of the image, so rebuild it after a change.
 
-### Network Access
+### Managing the Container
 
-The container publishes no ports, so it can only be reached through the rocket-auth-server nginx proxy.
-Both stacks share the `authnet` Docker network, so start rocket-auth-server first to create it.
+```sh
+# Start the container
+docker compose up -d
+
+# Stop the container
+docker compose down
+
+# Update to the latest version
+docker compose pull && docker compose up -d
+
+# View the logs
+docker compose logs -f pi-mcp-server
+```
+
+**Note:** You may need to add your user to the Docker group and log out/in for permission changes to take effect:
+```sh
+sudo usermod -aG docker ${USER}
+```
+
+## Running Behind rocket-auth-server
+
+[rocket-auth-server](https://github.com/javidahmed64592/rocket-auth-server) puts one login in front of every site on the home network. The container publishes no ports, and joins the `authnet` Docker network, which rocket-auth-server creates, so start that one first.
+
+Then follow its [guide to adding a protected site](https://github.com/javidahmed64592/rocket-auth-server#adding-a-new-protected-site), with:
+
+| Subdomain | Container | Port |
+| --- | --- | --- |
+| `mcp` | `pi-mcp-server` | `PORT` in `.env`, `8000` by default |
+
+The guide's example puts the login in front of the whole site, but MCP clients can't follow a browser login, so `/mcp` has to be left out of it:
 
 | Path | Protected by |
 | --- | --- |
-| `/mcp` | The bearer token, checked by this server. MCP clients can't follow a browser login. |
+| `/mcp` | The bearer token, checked by this server |
 | Everything else | **The nginx login only.** Anyone who can reach `/api/tools` directly can change the tools. |
 
-Add this to rocket-auth-server as `nginx/templates/mcp-site.conf.template`, then recreate its nginx container:
+So use this as `nginx/templates/mcp-site.conf.template` instead of the example:
 
 ```nginx
 server {
@@ -105,31 +133,12 @@ server {
 }
 ```
 
+Add a DNS record for the new hostname, and recreate nginx as the guide says.
+
 To run the server without the proxy for local development, use the override file from this repository, which publishes the port on `127.0.0.1` only:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
-```
-
-### Managing the Container
-
-```sh
-# Start the container
-docker compose up -d
-
-# Stop the container
-docker compose down
-
-# Update to the latest version
-docker compose pull && docker compose up -d
-
-# View the logs
-docker compose logs -f pi-mcp-server
-```
-
-**Note:** You may need to add your user to the Docker group and log out/in for permission changes to take effect:
-```sh
-sudo usermod -aG docker ${USER}
 ```
 
 ## Tools
