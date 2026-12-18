@@ -20,7 +20,7 @@ This is a public, general-purpose tool builder. Never commit anyone's own tools,
 
 - **Token check:** it wraps the endpoint and doesn't look at the request path, because the `/api` root path makes the endpoint answer on `/api/mcp` as well as `/mcp`.
 - **Route order:** add the MCP route before `super()._setup_routes()`, which mounts static files at `/`.
-- **Outgoing requests:** send `X-Forwarded-Proto: https`, or servers built on python-template-server answer with a redirect. Never follow redirects, because they can lead outside the allowed URLs.
+- **Outgoing requests:** never follow redirects, because they can lead outside the allowed URLs.
 - **Allowlist:** parse URLs with `httpx2.URL`, the parser that makes the request.
 - **`/api/tools` has no login of its own.** It relies on nginx, so never publish the port beyond `127.0.0.1`.
 - **Expired sessions:** nginx answers the dashboard's API calls with a redirect to the login page. `src/lib/api.ts` fetches with `redirect: "manual"` and reloads the page when that happens. `src/lib/unsavedTool.ts` keeps an edit that was being saved, so that it can be restored after logging in.

@@ -194,7 +194,7 @@ class TestCall:
         assert json.loads(asyncio.run(registry.call("get_history", {"hours": 2}))) == {"ok": True}
         assert str(requests[0].url) == "http://upstream:9000/api/history?hours=2"
         assert requests[0].content == b""
-        assert requests[0].headers["X-Forwarded-Proto"] == "https"
+        assert "X-Forwarded-Proto" not in requests[0].headers
         assert requests[0].headers["X-API-Key"] == "secret-key"
 
     def test_post(self, registry: ToolRegistry, mock_upstream: Upstream, tool_spec: ToolSpec) -> None:
