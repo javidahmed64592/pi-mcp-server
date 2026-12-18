@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx2
 import pytest
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from pi_mcp_server.models import ToolMethod, ToolParam, ToolParamType, ToolSpec
 from pi_mcp_server.tool_registry import (
@@ -148,6 +149,18 @@ class TestMcpSchema:
         assert tool.input_schema["required"] == ["hours"]
         assert tool.input_schema["properties"]["hours"]["type"] == "integer"
         assert tool.input_schema["properties"]["hours"]["description"] == "How far back to look"
+        assert tool.input_schema["additionalProperties"] is False
+
+    def test_unknown_arguments(
+        self, registry: ToolRegistry, mcp: MCPServer, mock_upstream: Upstream, tool_spec: ToolSpec
+    ) -> None:
+        """Test that the MCP server refuses arguments that the tool doesn't have, instead of dropping them."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        registry.create(tool_spec)
+
+        with pytest.raises(ToolError, match="search"):
+            asyncio.run(mcp.call_tool("get_history", {"hours": 2, "search": "cpu"}))
+        assert requests == []
 
     def test_awkward_param_names(self, registry: ToolRegistry, mcp: MCPServer, mock_upstream: Upstream) -> None:
         """Test parameter names that clash with Pydantic or Python internals."""
