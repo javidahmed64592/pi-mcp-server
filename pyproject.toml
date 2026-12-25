@@ -18,8 +18,8 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
 ]
 dependencies = [
-    "httpx2>=2.18.1",
-    "mcp>=2.3.0,<3",
+    "httpx2>=2.18.2",
+    "mcp>=2.4.1,<3",
     "python-template-server @ git+https://github.com/javidahmed64592/python-template-server.git",
 ]
 
