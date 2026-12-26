@@ -43,6 +43,41 @@ const RESTART: ToolSpec = {
   read_only: false,
 };
 
+const NOTE: ToolSpec = {
+  ...RESTART,
+  name: "change_note",
+  description: "Change a note.",
+  url: "http://upstream:9000/api/notes/{book}",
+  params: [
+    { name: "book", type: "string", description: "Book", required: true },
+    {
+      name: "note",
+      type: "object",
+      description: "The note",
+      required: true,
+      params: [
+        { name: "title", type: "string", description: "Title", required: true },
+        { name: "id", type: "integer", description: "ID", required: false },
+      ],
+    },
+    {
+      name: "style",
+      type: "object",
+      description: "How it looks",
+      required: false,
+      params: [
+        {
+          name: "colour",
+          type: "string",
+          description: "Colour",
+          required: true,
+        },
+        { name: "bold", type: "boolean", description: "Bold", required: true },
+      ],
+    },
+  ],
+};
+
 type Reply = { status?: number; body: unknown };
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -208,6 +243,99 @@ describe("tool editor", () => {
     ]);
   });
 
+  it("creates a tool with an object", async () => {
+    const user = await renderApp();
+    reply("PUT /api/tools/restart", { message: "Updated", tool: RESTART });
+    await user.click(screen.getByRole("button", { name: "Edit restart" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Add parameter" }));
+    const param = within(dialog.getByRole("group", { name: "Parameter 1" }));
+    await user.type(param.getByLabelText(/^Name/), "note");
+    await user.type(param.getByLabelText(/^Description/), "The note");
+    await user.click(param.getByLabelText(/^Type/));
+    await user.click(screen.getByRole("option", { name: "object" }));
+
+    await user.click(
+      dialog.getByRole("button", { name: "Add field to parameter 1" })
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Remove parameter 1.1" })
+    );
+    const field = within(dialog.getByRole("group", { name: "Parameter 1.1" }));
+    await user.type(field.getByLabelText(/^Name/), " title ");
+    await user.type(field.getByLabelText(/^Description/), "Title");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Updated")).toBeVisible();
+    expect(sent("PUT /api/tools/restart")).toEqual([
+      {
+        ...RESTART,
+        params: [
+          {
+            name: "note",
+            type: "object",
+            description: "The note",
+            required: true,
+            params: [
+              {
+                name: "title",
+                type: "string",
+                description: "Title",
+                required: true,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("drops the fields of a parameter that is no longer an object", async () => {
+    reply("GET /api/tools", { message: "", tools: [NOTE], errors: [] });
+    const user = await renderApp();
+    reply("PUT /api/tools/change_note", { message: "Updated", tool: NOTE });
+    await user.click(screen.getByRole("button", { name: "Edit change_note" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const param = within(dialog.getByRole("group", { name: "Parameter 2" }));
+    await user.click(param.getAllByLabelText(/^Type/)[0]);
+    await user.click(screen.getByRole("option", { name: "string" }));
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Updated")).toBeVisible();
+    const [spec] = sent("PUT /api/tools/change_note") as ToolSpec[];
+    expect(spec.params[1]).toEqual({
+      name: "note",
+      type: "string",
+      description: "The note",
+      required: true,
+    });
+  });
+
+  it("marks the field of an object that the API rejects", async () => {
+    reply("GET /api/tools", { message: "", tools: [NOTE], errors: [] });
+    const user = await renderApp();
+    reply(
+      "PUT /api/tools/change_note",
+      {
+        detail: [
+          { loc: ["body", "params", 1, "params", 0, "name"], msg: "Bad name" },
+          { loc: ["body", "params", 1, "params"], msg: "Not unique" },
+          { loc: ["body", "params", 2], msg: "No fields" },
+        ],
+      },
+      422
+    );
+    await user.click(screen.getByRole("button", { name: "Edit change_note" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Parameter 2.1 name: Bad name Parameter 2 fields: Not unique Parameter 3: No fields"
+    );
+    const field = within(dialog.getByRole("group", { name: "Parameter 2.1" }));
+    expect(field.getByLabelText(/^Name/)).toBeInvalid();
+  });
+
   it("renames a tool and removes a parameter", async () => {
     const user = await renderApp();
     reply("PUT /api/tools/get_history", { message: "Updated", tool: HISTORY });
@@ -273,6 +401,39 @@ describe("tool tester", () => {
       await dialog.findByRole("region", { name: "Result" })
     ).toHaveTextContent('{ "temperature": 50 }');
     expect(sent("POST /api/tools/get_history/test")).toEqual([{ hours: "24" }]);
+  });
+
+  it("sends the fields of an object, and leaves out an empty optional one", async () => {
+    reply("GET /api/tools", { message: "", tools: [NOTE], errors: [] });
+    const user = await renderApp();
+    reply("POST /api/tools/change_note/test", { message: "", result: "ok" });
+    await user.click(screen.getByRole("button", { name: "Test change_note" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const style = within(dialog.getByRole("group", { name: "style" }));
+    expect(style.getByLabelText(/^colour/)).not.toBeRequired();
+    await user.type(dialog.getByLabelText(/^book/), "work");
+    const note = within(dialog.getByRole("group", { name: "note" }));
+    expect(note.getByLabelText(/^title/)).toBeRequired();
+    await user.type(note.getByLabelText(/^title/), "Hi");
+    await user.click(dialog.getByRole("button", { name: "Run" }));
+    await dialog.findByRole("region", { name: "Result" });
+
+    // Filling in one field means that the object is sent, so its required fields are needed
+    await user.type(style.getByLabelText(/^colour/), "red");
+    expect(style.getByLabelText(/^colour/)).toBeRequired();
+    await user.click(style.getByLabelText(/^bold/));
+    await user.click(screen.getByRole("option", { name: "true" }));
+    await user.click(dialog.getByRole("button", { name: "Run" }));
+    await dialog.findByRole("region", { name: "Result" });
+
+    expect(sent("POST /api/tools/change_note/test")).toEqual([
+      { book: "work", note: { title: "Hi" } },
+      {
+        book: "work",
+        note: { title: "Hi" },
+        style: { colour: "red", bold: "true" },
+      },
+    ]);
   });
 
   it("warns before running a tool that can make changes", async () => {

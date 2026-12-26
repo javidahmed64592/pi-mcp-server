@@ -17,6 +17,7 @@ from pi_mcp_server.tool_registry import (
     ToolNotFoundError,
     ToolRegistry,
 )
+from pi_mcp_server.url_allowlist import UrlAllowlist
 from tests.conftest import Upstream
 
 
@@ -162,6 +163,52 @@ class TestMcpSchema:
             asyncio.run(mcp.call_tool("get_history", {"hours": 2, "search": "cpu"}))
         assert requests == []
 
+    def test_nested_schema(self, registry: ToolRegistry, mcp: MCPServer, nested_spec: ToolSpec) -> None:
+        """Test that MCP clients see the fields of an object."""
+        registry.create(nested_spec)
+
+        (tool,) = asyncio.run(mcp.list_tools())
+        note = tool.input_schema["properties"]["note"]
+        assert note["description"] == "The note"
+        fields = tool.input_schema["$defs"][note["$ref"].removeprefix("#/$defs/")]
+        assert fields["required"] == ["title"]
+        assert fields["properties"]["title"]["description"] == "Title"
+        assert fields["additionalProperties"] is False
+
+    def test_nested_call(
+        self, registry: ToolRegistry, mcp: MCPServer, mock_upstream: Upstream, nested_spec: ToolSpec
+    ) -> None:
+        """Test that the MCP server passes on an object, and refuses fields that it doesn't have."""
+        requests = mock_upstream(lambda _: httpx2.Response(200, text="ok"))
+        registry.create(nested_spec)
+
+        asyncio.run(mcp.call_tool("change_note", {"action": "create", "note": {"title": "Hi"}}))
+        assert json.loads(requests[0].content) == {"action": "create", "note": {"title": "Hi"}}
+        with pytest.raises(ToolError, match="colour"):
+            asyncio.run(mcp.call_tool("change_note", {"action": "create", "note": {"title": "Hi", "colour": "red"}}))
+        assert len(requests) == 1
+
+    def test_awkward_field_names(self, registry: ToolRegistry, mcp: MCPServer, mock_upstream: Upstream) -> None:
+        """Test field names that clash with Pydantic or Python internals."""
+        requests = mock_upstream(lambda _: httpx2.Response(200, text="ok"))
+        names = ["json", "copy", "schema", "self", "model_config", "items"]
+        fields = [
+            ToolParam(name=name, type=ToolParamType.STRING, description="A value", required=False) for name in names
+        ]
+        registry.create(
+            ToolSpec(
+                name="tool",
+                description="A tool.",
+                method=ToolMethod.POST,
+                url="http://upstream:9000/api/x",
+                params=[ToolParam(name="body", type=ToolParamType.OBJECT, description="Body", params=fields)],
+            )
+        )
+
+        arguments = {"body": {name: name for name in names}}
+        asyncio.run(mcp.call_tool("tool", arguments))
+        assert json.loads(requests[0].content) == arguments
+
     def test_awkward_param_names(self, registry: ToolRegistry, mcp: MCPServer, mock_upstream: Upstream) -> None:
         """Test parameter names that clash with Pydantic or Python internals."""
         requests = mock_upstream(lambda _: httpx2.Response(200, text="ok"))
@@ -205,6 +252,102 @@ class TestCall:
         assert asyncio.run(registry.call("get_history", {"hours": 2, "sensor": "cpu"})) == "done"
         assert str(requests[0].url) == "http://upstream:9000/api/history"
         assert json.loads(requests[0].content) == {"hours": 2, "sensor": "cpu"}
+
+    @pytest.mark.parametrize(
+        ("value", "path"),
+        [
+            ("abc123", "abc123"),
+            ("a b?c#d%2F{x}", "a%20b%3Fc%23d%252F%7Bx%7D"),
+            ("é", "%C3%A9"),
+            ("...", "..."),
+        ],
+    )
+    def test_path_param(
+        self, registry: ToolRegistry, mock_upstream: Upstream, path_spec: ToolSpec, value: str, path: str
+    ) -> None:
+        """Test that a parameter in the URL is escaped, and only sent there."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        registry.create(path_spec)
+
+        asyncio.run(registry.call("get_logs", {"container_id": value, "lines": 5}))
+        assert requests[0].url.raw_path.decode() == f"/api/containers/{path}/logs?lines=5"
+        assert requests[0].headers["X-API-Key"] == "secret-key"
+
+    def test_path_param_post(self, registry: ToolRegistry, mock_upstream: Upstream, path_spec: ToolSpec) -> None:
+        """Test that a parameter in the URL is left out of the body, and that booleans are written as in JSON."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        params = [ToolParam(name="container_id", type=ToolParamType.BOOLEAN, description="A flag"), path_spec.params[1]]
+        registry.create(path_spec.model_copy(update={"method": ToolMethod.POST, "params": params}))
+
+        asyncio.run(registry.call("get_logs", {"container_id": True, "lines": 5}))
+        assert str(requests[0].url) == "http://upstream:9000/api/containers/true/logs"
+        assert json.loads(requests[0].content) == {"lines": 5}
+
+    @pytest.mark.parametrize("value", ["", ".", "..", "a/b", "../../admin", "..\\admin", "/"])
+    def test_path_param_cannot_change_endpoint(
+        self, registry: ToolRegistry, mock_upstream: Upstream, path_spec: ToolSpec, value: str
+    ) -> None:
+        """Test that an argument can't lead to a different endpoint."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        registry.create(path_spec)
+        with pytest.raises(ToolInvalidError, match="URL"):
+            asyncio.run(registry.call("get_logs", {"container_id": value}))
+        assert requests == []
+
+    def test_path_params_cannot_combine_into_dots(
+        self, registry: ToolRegistry, mock_upstream: Upstream, path_spec: ToolSpec
+    ) -> None:
+        """Test that arguments that are safe on their own can't make '..' together."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        params = [ToolParam(name=name, type=ToolParamType.STRING, description="Part") for name in ("a", "b")]
+        registry.create(path_spec.model_copy(update={"url": "http://upstream:9000/api/x/{a}{b}/y", "params": params}))
+        with pytest.raises(ToolInvalidError, match="part of the URL"):
+            asyncio.run(registry.call("get_logs", {"a": ".", "b": "."}))
+        assert requests == []
+
+    def test_final_url_is_checked(
+        self, registry: ToolRegistry, mock_upstream: Upstream, path_spec: ToolSpec, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that the address is checked against the allowlist after the arguments are filled in."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        registry.create(path_spec)
+        monkeypatch.setattr(registry, "_allowlist", UrlAllowlist(["http://upstream:9000/api/containers/allowed"]))
+
+        asyncio.run(registry.call("get_logs", {"container_id": "allowed"}))
+        with pytest.raises(ToolInvalidError, match="not under an allowed base URL"):
+            asyncio.run(registry.call("get_logs", {"container_id": "other"}))
+        assert len(requests) == 1
+
+    def test_nested_body(self, registry: ToolRegistry, mock_upstream: Upstream, nested_spec: ToolSpec) -> None:
+        """Test that an object's fields are converted, and left out if they weren't given."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        registry.create(nested_spec)
+
+        asyncio.run(registry.call("change_note", {"action": "update", "note": {"id": "3", "title": "Hi"}}))
+        asyncio.run(registry.call("change_note", {"action": "create", "note": {"id": None, "title": "Hi"}}))
+        assert [json.loads(request.content) for request in requests] == [
+            {"action": "update", "note": {"id": 3, "title": "Hi"}},
+            {"action": "create", "note": {"title": "Hi"}},
+        ]
+
+    @pytest.mark.parametrize(
+        ("note", "message"),
+        [
+            ("text", "'note' must be of type object"),
+            ({}, "Missing argument: note.title"),
+            ({"title": "Hi", "id": "x"}, "'note.id' must be of type integer"),
+            ({"title": "Hi", "x": 1}, "Unknown arguments: note.x"),
+        ],
+    )
+    def test_invalid_nested_arguments(
+        self, registry: ToolRegistry, mock_upstream: Upstream, nested_spec: ToolSpec, note: object, message: str
+    ) -> None:
+        """Test that errors say which field of an object is wrong."""
+        requests = mock_upstream(lambda _: httpx2.Response(200))
+        registry.create(nested_spec)
+        with pytest.raises(ToolInvalidError, match=message):
+            asyncio.run(registry.call("change_note", {"action": "create", "note": note}))
+        assert requests == []
 
     @pytest.mark.parametrize(
         ("arguments", "message"),

@@ -22,6 +22,8 @@ Describe an endpoint on your network as a tool in the dashboard, and MCP clients
 - [Running Behind rocket-auth-server](#running-behind-rocket-auth-server)
 - [Tools](#tools)
   - [Creating a Tool](#creating-a-tool)
+  - [Parameters in the URL](#parameters-in-the-url)
+  - [Objects in the Body](#objects-in-the-body)
   - [API Keys](#api-keys)
   - [Keeping Tools in a Private Repository](#keeping-tools-in-a-private-repository)
   - [API](#api)
@@ -171,11 +173,59 @@ Each tool is a JSON file in the tools directory, named after the tool, so you ca
 - `description` is what the model reads when it chooses a tool. Say what it returns and when to use it.
 - `name` can contain lowercase letters, digits and underscores, and must start with a letter.
 - `method` is `GET`, which sends parameters as a query string, or `POST`, which sends them as a JSON body.
-- `type` is `string`, `integer`, `number` or `boolean`. Optional parameters are left out of the request when they aren't given.
+- `type` is `string`, `integer`, `number`, `boolean` or [`object`](#objects-in-the-body). Optional parameters are left out of the request when they aren't given.
 - `read_only` tells MCP clients that the tool changes nothing.
 - `enabled` hides a tool from MCP clients when it's `false`.
 
 Redirects aren't followed, because they could lead outside the allowed URLs.
+
+### Parameters in the URL
+
+Put a parameter's name in braces to make it part of the URL's path. It isn't sent anywhere else.
+
+```json
+{
+  "name": "restart_container",
+  "description": "Restart a Docker container.",
+  "method": "POST",
+  "url": "http://my-app:8000/api/containers/{container_id}/restart",
+  "params": [
+    {
+      "name": "container_id",
+      "type": "string",
+      "description": "ID of the container"
+    }
+  ]
+}
+```
+
+These parameters must be required, and can't be objects. Their values are escaped, and the final URL is checked against `TOOLS_ALLOWED_BASE_URLS` again. A call is refused if a value is empty, contains a slash, or makes a part of the path `.` or `..`, because it could reach a different endpoint.
+
+### Objects in the Body
+
+If an endpoint expects an object inside its JSON body, use the type `object` and describe its fields in `params`. Fields can be objects too.
+
+```json
+{
+  "name": "create_note",
+  "description": "Create a note.",
+  "method": "POST",
+  "url": "http://my-app:8000/api/notes",
+  "params": [
+    {
+      "name": "note",
+      "type": "object",
+      "description": "The note to create",
+      "params": [
+        { "name": "title", "type": "string", "description": "Title of the note" },
+        { "name": "content", "type": "string", "description": "Text of the note", "required": false }
+      ]
+    }
+  ]
+}
+```
+
+This sends `{"note": {"title": "...", "content": "..."}}`. Tools that use `GET` can't have objects.
 
 ### API Keys
 

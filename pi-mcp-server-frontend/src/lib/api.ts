@@ -30,14 +30,22 @@ export class ApiError extends Error {
   }
 }
 
-/** Describe where a validation issue is, such as "Parameter 1 name". */
+/** Describe where a validation issue is, such as "Parameter 1 name", or "Parameter 1.2 name" in an object. */
 function describeField(path: (string | number)[]): string {
-  const [field, index, paramField] = path;
-  if (field === "params" && typeof index === "number") {
-    const label = `Parameter ${index + 1}`;
-    return paramField === undefined ? label : `${label} ${paramField}`;
+  const numbers: number[] = [];
+  let rest = path;
+  while (rest[0] === "params" && typeof rest[1] === "number") {
+    numbers.push(rest[1] + 1);
+    rest = rest.slice(2);
   }
-  return FIELD_LABELS[String(field)] ?? path.join(".");
+  if (numbers.length > 0) {
+    const label = `Parameter ${numbers.join(".")}`;
+    if (rest.length === 0) {
+      return label;
+    }
+    return `${label} ${rest[0] === "params" ? "fields" : rest.join(".")}`;
+  }
+  return FIELD_LABELS[String(path[0])] ?? path.join(".");
 }
 
 /** FastAPI sends a string for most errors, but a list of issues when the body isn't valid. */

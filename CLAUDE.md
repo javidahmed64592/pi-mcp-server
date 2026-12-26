@@ -22,6 +22,7 @@ This is a public, general-purpose tool builder. Never commit anyone's own tools,
 - **Route order:** add the MCP route before `super()._setup_routes()`, which mounts static files at `/`.
 - **Outgoing requests:** never follow redirects, because they can lead outside the allowed URLs.
 - **Allowlist:** parse URLs with `httpx2.URL`, the parser that makes the request.
+- **Parameters in the URL:** check the filled-in URL, not only the tool's. Refuse `.` and `..` before parsing, because `httpx2.URL` removes them, and slashes even though they'd be escaped, because servers decode them before routing.
 - **`/api/tools` has no login of its own.** It relies on nginx, so never publish the port beyond `127.0.0.1`.
 - **Expired sessions:** nginx answers the dashboard's API calls with a redirect to the login page. `src/lib/api.ts` fetches with `redirect: "manual"` and reloads the page when that happens. `src/lib/unsavedTool.ts` keeps an edit that was being saved, so that it can be restored after logging in.
 - **`TOOLS_UPSTREAM_HEADERS` holds secrets.** Never log its value, including through a validation error, or return it from the API.
