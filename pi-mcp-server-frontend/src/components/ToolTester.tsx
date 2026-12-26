@@ -6,26 +6,17 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  MenuItem,
   Stack,
-  TextField,
   Typography,
 } from "@mui/material";
 import { type SubmitEvent, useState } from "react";
 
+import ArgumentFields from "@/components/ArgumentFields";
 import ErrorAlert from "@/components/ErrorAlert";
 import { testTool } from "@/lib/api";
 import { MONOSPACE } from "@/lib/theme";
-import type { ToolParam, ToolSpec } from "@/lib/types";
-
-/** Build the arguments to send. The server converts text to each parameter's type, and reports any it can't. */
-function toArguments(params: ToolParam[], values: Record<string, string>) {
-  return Object.fromEntries(
-    params
-      .filter(({ name }) => values[name])
-      .map(({ name }) => [name, values[name]])
-  );
-}
+import { type ArgumentValues, toArguments } from "@/lib/toolArguments";
+import type { ToolSpec } from "@/lib/types";
 
 function formatResult(result: unknown): string {
   return typeof result === "string" ? result : JSON.stringify(result, null, 2);
@@ -37,7 +28,7 @@ interface Props {
 }
 
 export default function ToolTester({ tool, onClose }: Props) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<ArgumentValues>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -83,36 +74,13 @@ export default function ToolTester({ tool, onClose }: Props) {
               This tool has no parameters.
             </Typography>
           )}
-          {tool.params.map((param) => (
-            <TextField
-              key={param.name}
-              label={`${param.name} (${param.type})`}
-              value={values[param.name] ?? ""}
-              onChange={(e) =>
-                setValues((current) => ({
-                  ...current,
-                  [param.name]: e.target.value,
-                }))
-              }
-              helperText={param.description}
-              required={param.required}
-              select={param.type === "boolean"}
-            >
-              {param.type === "boolean" && [
-                !param.required && (
-                  <MenuItem key="unset" value="">
-                    Not set
-                  </MenuItem>
-                ),
-                <MenuItem key="true" value="true">
-                  true
-                </MenuItem>,
-                <MenuItem key="false" value="false">
-                  false
-                </MenuItem>,
-              ]}
-            </TextField>
-          ))}
+          <ArgumentFields
+            params={tool.params}
+            values={values}
+            onChange={(path, value) =>
+              setValues((current) => ({ ...current, [path]: value }))
+            }
+          />
           {error && <ErrorAlert message={error} />}
           {result !== null && (
             <Stack spacing={1}>

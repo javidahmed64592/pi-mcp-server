@@ -5,17 +5,25 @@ import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NotRequired, TypedDict
+from urllib.parse import quote
 
 import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.types import ToolAnnotations
-from pydantic import ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
 from pi_mcp_server.constants import MAX_ERROR_BODY_LENGTH, TOOL_FILE_SUFFIX
-from pi_mcp_server.models import ToolFileError, ToolMethod, ToolSpec
+from pi_mcp_server.models import (
+    URL_PLACEHOLDER_PATTERN,
+    ToolFileError,
+    ToolMethod,
+    ToolParam,
+    ToolParamType,
+    ToolSpec,
+)
 from pi_mcp_server.upstream_headers import UpstreamHeaders
 from pi_mcp_server.url_allowlist import UrlAllowlist
 
@@ -164,29 +172,31 @@ class ToolRegistry:
         :raise ToolCallError: If the endpoint can't be reached or returns anything other than a success
         """
         spec = self.get(name)
-        values = self._validate_arguments(spec, arguments)
+        values = _validate_arguments(spec.params, arguments)
+        url = self._build_url(spec, values)
+        values = {name: value for name, value in values.items() if name not in spec.path_param_names}
         is_get = spec.method is ToolMethod.GET
 
         try:
             async with httpx2.AsyncClient(timeout=self._timeout_seconds, follow_redirects=False) as client:
                 response = await client.request(
                     spec.method.value,
-                    spec.url,
-                    headers=self._headers.for_url(spec.url),
+                    url,
+                    headers=self._headers.for_url(url),
                     params=values if is_get else None,
                     json=None if is_get else values,
                 )
         except httpx2.TimeoutException as e:
-            msg = f"{spec.url} did not respond within {self._timeout_seconds:g} seconds"
+            msg = f"{url} did not respond within {self._timeout_seconds:g} seconds"
             raise ToolCallError(msg) from e
         except httpx2.HTTPError as e:
-            msg = f"Could not call {spec.url}: {e or type(e).__name__}"
+            msg = f"Could not call {url}: {e or type(e).__name__}"
             raise ToolCallError(msg) from e
 
         if not response.is_success:
             # Redirects aren't followed, because they could lead outside the allowed base URLs
             detail = response.headers.get("location") if response.is_redirect else response.text[:MAX_ERROR_BODY_LENGTH]
-            msg = f"{spec.url} returned HTTP {response.status_code}: {detail}"
+            msg = f"{url} returned HTTP {response.status_code}: {detail}"
             raise ToolCallError(msg)
         return response.text
 
@@ -206,6 +216,28 @@ class ToolRegistry:
             self._allowlist.check(spec.url)
         except ValueError as e:
             raise ToolInvalidError(str(e)) from e
+
+    def _build_url(self, spec: ToolSpec, values: dict[str, Any]) -> str:
+        """Put arguments into a tool's URL, and check that the result is still allowed.
+
+        :param ToolSpec spec: The tool
+        :param dict[str, Any] values: Valid arguments for the tool
+        :return str: The URL to call
+        :raise ToolInvalidError: If an argument would change which endpoint is called
+        """
+        if not spec.path_param_names:
+            return spec.url
+
+        url = URL_PLACEHOLDER_PATTERN.sub(lambda match: _escape_path_value(match[1], values[match[1]]), spec.url)
+        # The HTTP client removes these segments when it parses the URL, so this can't be left to the allowlist
+        if {".", ".."} & set(url.split("/")):
+            msg = "Arguments can't make a part of the URL '.' or '..'"
+            raise ToolInvalidError(msg)
+        try:
+            self._allowlist.check(url)
+        except ValueError as e:
+            raise ToolInvalidError(str(e)) from e
+        return url
 
     def _read(self, path: Path) -> ToolSpec:
         """Read and check a tool's file."""
@@ -253,7 +285,8 @@ class ToolRegistry:
 
         parameters = []
         for param in spec.params:
-            annotation: Any = param.type.python_type if param.required else param.type.python_type | None
+            param_type = _build_type(param)
+            annotation: Any = param_type if param.required else param_type | None
             parameters.append(
                 inspect.Parameter(
                     param.name,
@@ -266,28 +299,73 @@ class ToolRegistry:
         handler.__signature__ = inspect.Signature(parameters, return_annotation=str)  # ty:ignore[missing-attribute]
         return handler
 
-    @staticmethod
-    def _validate_arguments(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Check arguments against a tool's parameters, leaving out optional ones that weren't given."""
-        unknown = sorted(set(arguments) - {param.name for param in spec.params})
-        if unknown:
-            msg = f"Unknown arguments: {', '.join(unknown)}"
-            raise ToolInvalidError(msg)
 
-        values = {}
-        for param in spec.params:
-            value = arguments.get(param.name)
-            if value is None:
-                if param.required:
-                    msg = f"Missing argument: {param.name}"
-                    raise ToolInvalidError(msg)
-                continue
-            try:
-                values[param.name] = TypeAdapter(param.type.python_type).validate_python(value)
-            except ValidationError as e:
-                msg = f"Argument '{param.name}' must be of type {param.type.value}"
-                raise ToolInvalidError(msg) from e
-        return values
+def _build_type(param: ToolParam) -> Any:  # noqa: ANN401
+    """Get the type that describes a parameter to MCP clients.
+
+    Objects become a TypedDict, because its fields can have names that a Pydantic model already uses.
+    """
+    if param.type is not ToolParamType.OBJECT:
+        return param.type.python_type
+
+    fields: dict[str, Any] = {}
+    for field in param.params:
+        field_type: Any = _build_type(field)
+        if field.required:
+            fields[field.name] = Annotated[field_type, Field(description=field.description)]
+        else:
+            fields[field.name] = NotRequired[Annotated[field_type | None, Field(description=field.description)]]
+    return with_config(ConfigDict(extra="forbid"))(TypedDict(param.name, fields))  # ty:ignore[invalid-argument-type]
+
+
+def _validate_arguments(params: list[ToolParam], arguments: dict[str, Any], parent: str = "") -> dict[str, Any]:
+    """Check arguments against parameters, leaving out optional ones that weren't given.
+
+    :param list[ToolParam] params: Parameters of a tool, or fields of an object
+    :param dict[str, Any] arguments: Arguments for them
+    :param str parent: Where the object is, such as "note.", for error messages
+    :return dict[str, Any]: The arguments, converted to the parameters' types
+    :raise ToolInvalidError: If the arguments are not valid
+    """
+    unknown = sorted(set(arguments) - {param.name for param in params})
+    if unknown:
+        msg = f"Unknown arguments: {', '.join(f'{parent}{name}' for name in unknown)}"
+        raise ToolInvalidError(msg)
+
+    values = {}
+    for param in params:
+        name = f"{parent}{param.name}"
+        value = arguments.get(param.name)
+        if value is None:
+            if param.required:
+                msg = f"Missing argument: {name}"
+                raise ToolInvalidError(msg)
+            continue
+        try:
+            value = TypeAdapter(param.type.python_type).validate_python(value)
+        except ValidationError as e:
+            msg = f"Argument '{name}' must be of type {param.type.value}"
+            raise ToolInvalidError(msg) from e
+        if param.type is ToolParamType.OBJECT:
+            value = _validate_arguments(param.params, value, f"{name}.")
+        values[param.name] = value
+    return values
+
+
+def _escape_path_value(name: str, value: Any) -> str:  # noqa: ANN401
+    """Escape an argument so that it stays within its part of a URL's path.
+
+    :param str name: The name of the parameter
+    :param Any value: The argument
+    :return str: The escaped text
+    :raise ToolInvalidError: If the argument is empty or contains a slash
+    """
+    text = str(value).lower() if isinstance(value, bool) else str(value)
+    # Many servers decode an escaped slash before choosing the endpoint, so escaping isn't enough
+    if not text or "/" in text or "\\" in text:
+        msg = f"Argument '{name}' is part of the URL, so it can't be empty or contain slashes"
+        raise ToolInvalidError(msg)
+    return quote(text, safe="")
 
 
 def _forbid_unknown_arguments(tool: Tool) -> None:

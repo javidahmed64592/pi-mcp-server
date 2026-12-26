@@ -3,7 +3,13 @@
 export const TOOL_METHODS = ["GET", "POST"] as const;
 export type ToolMethod = (typeof TOOL_METHODS)[number];
 
-export const PARAM_TYPES = ["string", "integer", "number", "boolean"] as const;
+export const PARAM_TYPES = [
+  "string",
+  "integer",
+  "number",
+  "boolean",
+  "object",
+] as const;
 export type ParamType = (typeof PARAM_TYPES)[number];
 
 export interface ToolParam {
@@ -11,6 +17,8 @@ export interface ToolParam {
   type: ParamType;
   description: string;
   required: boolean;
+  /** Fields of an object. Other types don't have any. */
+  params?: ToolParam[];
 }
 
 export interface ToolSpec {

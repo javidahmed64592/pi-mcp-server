@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mcp.server import MCPServer
 from python_template_server.models import RateLimitConfigModel
 
-from pi_mcp_server.models import PiMcpServerConfig, ToolParam, ToolParamType, ToolSpec
+from pi_mcp_server.models import PiMcpServerConfig, ToolMethod, ToolParam, ToolParamType, ToolSpec
 from pi_mcp_server.server import PiMcpServer
 from pi_mcp_server.tool_registry import ToolRegistry
 from pi_mcp_server.upstream_headers import UpstreamHeaders
@@ -39,6 +39,43 @@ def tool_spec() -> ToolSpec:
             ToolParam(name="sensor", type=ToolParamType.STRING, description="Sensor name", required=False),
         ],
         read_only=True,
+    )
+
+
+@pytest.fixture
+def path_spec() -> ToolSpec:
+    """Provide a tool with a parameter in its URL."""
+    return ToolSpec(
+        name="get_logs",
+        description="Get a container's logs.",
+        url="http://upstream:9000/api/containers/{container_id}/logs",
+        params=[
+            ToolParam(name="container_id", type=ToolParamType.STRING, description="Container ID"),
+            ToolParam(name="lines", type=ToolParamType.INTEGER, description="How many lines", required=False),
+        ],
+    )
+
+
+@pytest.fixture
+def nested_spec() -> ToolSpec:
+    """Provide a tool with an object in its body."""
+    return ToolSpec(
+        name="change_note",
+        description="Change a note.",
+        method=ToolMethod.POST,
+        url="http://upstream:9000/api/notes/",
+        params=[
+            ToolParam(name="action", type=ToolParamType.STRING, description="What to do"),
+            ToolParam(
+                name="note",
+                type=ToolParamType.OBJECT,
+                description="The note",
+                params=[
+                    ToolParam(name="id", type=ToolParamType.INTEGER, description="Note ID", required=False),
+                    ToolParam(name="title", type=ToolParamType.STRING, description="Title"),
+                ],
+            ),
+        ],
     )
 
 

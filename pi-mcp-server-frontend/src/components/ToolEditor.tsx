@@ -7,7 +7,6 @@ import {
   DialogTitle,
   FormControlLabel,
   MenuItem,
-  Paper,
   Stack,
   Switch,
   TextField,
@@ -16,10 +15,9 @@ import {
 import { type SubmitEvent, useState } from "react";
 
 import ErrorAlert from "@/components/ErrorAlert";
+import ParamList from "@/components/ParamList";
 import { ApiError, createTool, replaceTool } from "@/lib/api";
 import {
-  PARAM_TYPES,
-  type ParamType,
   TOOL_METHODS,
   type ToolMethod,
   type ToolParam,
@@ -37,12 +35,15 @@ const NEW_TOOL: ToolSpec = {
   enabled: true,
 };
 
-const NEW_PARAM: ToolParam = {
-  name: "",
-  type: "string",
-  description: "",
-  required: true,
-};
+/** Remove spaces around names and descriptions, including those of objects' fields. */
+function trimParams(params: ToolParam[]): ToolParam[] {
+  return params.map((param) => ({
+    ...param,
+    name: param.name.trim(),
+    description: param.description.trim(),
+    ...(param.params && { params: trimParams(param.params) }),
+  }));
+}
 
 interface Props {
   /** The tool to edit, or undefined to create one. */
@@ -69,19 +70,6 @@ export default function ToolEditor({
     setDraft((current) => ({ ...current, ...changes }));
   }
 
-  function updateParam(index: number, changes: Partial<ToolParam>) {
-    update({
-      params: draft.params.map((param, i) =>
-        i === index ? { ...param, ...changes } : param
-      ),
-    });
-  }
-
-  function removeParam(index: number) {
-    update({ params: draft.params.filter((_, i) => i !== index) });
-    setError(null); // Its field paths may now point at the wrong parameter
-  }
-
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const spec = {
@@ -89,11 +77,7 @@ export default function ToolEditor({
       name: draft.name.trim(),
       description: draft.description.trim(),
       url: draft.url.trim(),
-      params: draft.params.map((param) => ({
-        ...param,
-        name: param.name.trim(),
-        description: param.description.trim(),
-      })),
+      params: trimParams(draft.params),
     };
 
     setSaving(true);
@@ -177,7 +161,7 @@ export default function ToolEditor({
               value={draft.url}
               onChange={(e) => update({ url: e.target.value })}
               error={hasError("url")}
-              helperText="Must be under one of the server's TOOLS_ALLOWED_BASE_URLS"
+              helperText="Must be under one of the server's TOOLS_ALLOWED_BASE_URLS. A name in braces, such as {id}, is replaced with that parameter."
               required
               fullWidth
             />
@@ -189,96 +173,17 @@ export default function ToolEditor({
             </Typography>
             <Typography variant="body2" color="textSecondary">
               {draft.method === "GET"
-                ? "Sent as a query string."
-                : "Sent as a JSON body."}{" "}
+                ? "Sent as a query string, unless they are in the URL."
+                : "Sent as a JSON body, unless they are in the URL."}{" "}
               Descriptions tell the model what to fill in.
             </Typography>
-            {draft.params.map((param, index) => (
-              <Paper
-                key={index}
-                role="group"
-                aria-label={`Parameter ${index + 1}`}
-                variant="outlined"
-                sx={{ p: 2 }}
-              >
-                <Stack spacing={2}>
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                    <TextField
-                      label="Name"
-                      size="small"
-                      value={param.name}
-                      onChange={(e) =>
-                        updateParam(index, { name: e.target.value })
-                      }
-                      error={hasError(`params.${index}.name`)}
-                      required
-                      fullWidth
-                    />
-                    <TextField
-                      label="Type"
-                      size="small"
-                      select
-                      value={param.type}
-                      onChange={(e) =>
-                        updateParam(index, {
-                          type: e.target.value as ParamType,
-                        })
-                      }
-                      sx={{ minWidth: 130 }}
-                    >
-                      {PARAM_TYPES.map((type) => (
-                        <MenuItem key={type} value={type}>
-                          {type}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  </Stack>
-                  <TextField
-                    label="Description"
-                    size="small"
-                    value={param.description}
-                    onChange={(e) =>
-                      updateParam(index, { description: e.target.value })
-                    }
-                    error={hasError(`params.${index}.description`)}
-                    required
-                    multiline
-                  />
-                </Stack>
-                <Stack
-                  direction="row"
-                  sx={{ mt: 1, justifyContent: "space-between" }}
-                >
-                  <FormControlLabel
-                    label="Required"
-                    control={
-                      <Switch
-                        size="small"
-                        checked={param.required}
-                        onChange={(e) =>
-                          updateParam(index, { required: e.target.checked })
-                        }
-                      />
-                    }
-                  />
-                  <Button
-                    size="small"
-                    color="error"
-                    onClick={() => removeParam(index)}
-                    aria-label={`Remove parameter ${index + 1}`}
-                  >
-                    Remove
-                  </Button>
-                </Stack>
-              </Paper>
-            ))}
-            <Button
-              variant="outlined"
-              sx={{ alignSelf: "flex-start" }}
-              onClick={() => update({ params: [...draft.params, NEW_PARAM] })}
-            >
-              Add parameter
-            </Button>
+            <ParamList
+              params={draft.params}
+              onChange={(params) => update({ params })}
+              // The field paths of the error may now point at the wrong parameter
+              onRemoved={() => setError(null)}
+              hasError={hasError}
+            />
           </Stack>
 
           <Stack>
